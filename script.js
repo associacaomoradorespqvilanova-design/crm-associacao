@@ -1,7 +1,7 @@
 // ============================================================
 // CONFIGURA\u00C7\u00C3O DA API
 // ============================================================
-const URL_API_GS = "https://script.google.com/macros/s/AKfycbyudeAUiFEMZXsb2iZgTteB8f5fnACPjxNFSnIZy3rNuW-8CSdxFiifUKo8QuW27IOQhA/exec";
+const URL_API_GS = "https://script.google.com/macros/s/AKfycby9wjZwO-MNqvWm-xTfm0fTCH8Ax1rS4uXN9JAt_meT3ASNLyPY7TfdctPXpFZGYnRsig/exec";
 const CRM_BACKEND_VERSAO = '20261113-documentos-3';
 
 // ============================================================
@@ -3719,7 +3719,7 @@ function inicializarEventosBusca() {
                 if (buscaResultados) buscaResultados.innerHTML = `<div style="text-align:center; padding:30px; color:#888;">Digite pelo menos ${minimoCaracteresBusca(tipo)} caractere(s).</div>`;
                 return;
             }
-            debounceTimerBusca = setTimeout(executarBusca, BUSCA_DEBOUNCE_MS);
+            debounceTimerBusca = setTimeout(executarBusca, window.crmStore?.peek('baseBuscaLocalCRM')?.completo ? 100 : 450);
         });
     }
 }
@@ -8437,11 +8437,22 @@ function crmDistancia(a, b) {
     }
     return prev[b.length];
 }
+function crmDiferencaUmaLetra(a, b) {
+    if (Math.abs(a.length - b.length) > 1) return false;
+    let i = 0, j = 0, diferencas = 0;
+    while (i < a.length && j < b.length) {
+        if (a[i] === b[j]) { i++; j++; continue; }
+        if (++diferencas > 1) return false;
+        if (a.length >= b.length) i++;
+        if (b.length >= a.length) j++;
+    }
+    return diferencas + (i < a.length || j < b.length ? 1 : 0) <= 1;
+}
 function crmTokenScore(a, b, fuzzy) {
     if (a === b) return 100;
     if (a.length === 1 || b.length === 1) return a[0] === b[0] ? 66 : 0;
     if (a.startsWith(b) || b.startsWith(a)) return Math.min(a.length, b.length) >= 2 ? 76 : 0;
-    if (fuzzy && Math.min(a.length, b.length) >= 4 && crmDistancia(a, b) <= 1) return 52;
+    if (fuzzy && Math.min(a.length, b.length) >= 4 && crmDiferencaUmaLetra(a, b)) return 52;
     return 0;
 }
 // Busca direcional: uma inicial no cadastro não representa um nome completo digitado.
@@ -8450,13 +8461,18 @@ function crmTokenBuscaNomeScore(consulta, palavra) {
     if (consulta.length === 1) return palavra.startsWith(consulta) ? 66 : 0;
     if (palavra.length === 1) return 0;
     if (palavra.startsWith(consulta)) return 76;
-    if (Math.min(consulta.length, palavra.length) >= 4 && crmDistancia(consulta, palavra) <= 1) return 52;
+    if (Math.min(consulta.length, palavra.length) >= 4 && crmDiferencaUmaLetra(consulta, palavra)) return 52;
     return 0;
 }
 function crmNomeScore(nome, consulta) {
     const a = crmTokensNome(consulta), b = crmTokensNome(nome);
     if (!a.length || !b.length || a.length > b.length) return 0;
     if (a.join(' ') === b.join(' ')) return 1000;
+    if (a.length === 1) {
+        let melhor = 0;
+        for (const word of b) melhor = Math.max(melhor, crmTokenBuscaNomeScore(a[0], word));
+        return melhor === 100 ? 850 : melhor >= 66 ? 700 : melhor ? 500 : 0;
+    }
     // Atribuição de custo mínimo: cada palavra do cadastro só pode ser usada uma vez.
     // Evita que uma inicial consuma a palavra necessária para outro termo da consulta.
     const scores = a.map(token => b.map(word => crmTokenBuscaNomeScore(token, word)));
@@ -8536,12 +8552,10 @@ function crmPrepararIndice(items) {
         const block = String(item.numero || '').trim(); if (!blocks.has(block)) blocks.set(block, []); blocks.get(block).push(item);
     }
     for (const rows of blocks.values()) rows.sort((a, b) => Number(b.linha) - Number(a.linha)).forEach((item, i) => { item.posicao = i + 1; item.totalBloco = rows.length; });
-    for (const rows of addresses.values()) {
-        for (const item of rows) {
-            item.qtdEndereco = rows.length;
-            item.duplicados = rows.filter(other => other.linha !== item.linha && crmPessoasCompativeis(item.nome, other.nome)).map(other => other.linha);
-        }
-    }
+    for (const rows of addresses.values()) for (const item of rows) item.qtdEndereco = rows.length;
+    // Mantém os grupos da base inteira; a conferência de pessoas é feita só
+    // para os cartões encontrados, sem comparar todos os pares da planilha.
+    Object.defineProperty(records, '_porEnderecoCRM', { value: addresses });
     return records;
 }
 function crmBuscarCartoes(items, termo, filtros, prepared) {
@@ -8588,7 +8602,12 @@ function crmBuscarCartoes(items, termo, filtros, prepared) {
         }
     }
     matches.sort((a, b) => Number(a.referencia) - Number(b.referencia) || b.score - a.score || b._data - a._data || Number(b.linha) - Number(a.linha));
-    return { resultados: matches.map(({ _data, ...item }) => item), total: matches.length, completo: true, campo, limite: matches.length, porStatus: {}, porTipo: {}, porRua: {}, porAno: {} };
+    const resultados = matches.map(({ _data, ...item }) => {
+        const iguais = records._porEnderecoCRM?.get(crmEndereco(item.endereco));
+        if (iguais) item.duplicados = iguais.filter(other => other.linha !== item.linha && crmPessoasCompativeis(item.nome, other.nome)).map(other => other.linha);
+        return item;
+    });
+    return { resultados, total: matches.length, completo: true, campo, limite: matches.length, porStatus: {}, porTipo: {}, porRua: {}, porAno: {} };
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { crmTexto, crmEndereco, crmNomeScore, crmPessoasCompativeis, crmDataTimestamp, crmPrepararIndice, crmBuscarCartoes, crmConsultaCombinada };
 // === FIM crm-search-core.js ===
@@ -8622,7 +8641,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { crmTexto
             const value = { itens: rows, completo: true, atualizadoEm: Date.now() };
             await root.crmStore.setCache('baseBuscaLocalCRM', {}, value, epoch);
             root.crmStore.emit('base');
-            if (document.getElementById('modal-busca')?.classList.contains('active') && document.getElementById('busca-input')?.value) root.crmExecutarBusca();
             return value;
         })();
         try { return await loading; } catch (err) { console.warn('Base local: ', err.message); return root.crmStore.peek('baseBuscaLocalCRM'); }
@@ -8648,11 +8666,6 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { crmTexto
         let base = root.crmStore.peek('baseBuscaLocalCRM');
         let result;
         try {
-            if (!base?.completo) {
-                area.innerHTML = '<div class="busca-empty" role="status">Preparando a busca completa…</div>';
-                base = await root.carregarBaseBuscaLocalCRM();
-                if (seq !== generation) return;
-            }
             if (base?.completo) {
                 // Memoize the parsed index by queue revision + snapshot version.
                 const key = `${base.atualizadoEm}:${root.crmStore.epoch}`;
@@ -8689,6 +8702,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { crmTexto
             }
             if (queryChanged) area.scrollTop = 0;
             previousQuery = queryKey;
+            if (!base?.completo) root.carregarBaseBuscaLocalCRM().catch(console.warn);
         } catch (err) {
             if (seq !== generation || err.name === 'AbortError') return;
             area.innerHTML = '<div class="busca-empty">Não foi possível consultar. Confira a conexão e a publicação do Apps Script.</div>';
@@ -8769,7 +8783,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { crmTexto
     }
     document.addEventListener('DOMContentLoaded', () => {
         const address = document.getElementById('busca-endereco');
-        address.addEventListener('input', () => { root.crmCancelarBusca(); clearTimeout(debounceTimerBusca); debounceTimerBusca = setTimeout(root.crmExecutarBusca, 180); });
+        address.addEventListener('input', () => { root.crmCancelarBusca(); clearTimeout(debounceTimerBusca); debounceTimerBusca = setTimeout(root.crmExecutarBusca, root.crmStore.peek('baseBuscaLocalCRM')?.completo ? 100 : 450); });
         address.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); root.crmExecutarBusca(); } });
         root.crmStore.subscribe(event => {
             if (!['queued', 'synced', 'discarded', 'external', 'base'].includes(event.type)) return;
