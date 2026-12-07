@@ -1,7 +1,7 @@
 // ============================================================
 // CONFIGURA\u00C7\u00C3O DA API
 // ============================================================
-const URL_API_GS = "https://script.google.com/macros/s/AKfycbwObeztFsEUzFlX7Yb1EWZG2agd4EjJut5wTw1VbTp40eOHjKaIx5J-uaGNNM5Tfg_zDA/exec";
+const URL_API_GS = "https://script.google.com/macros/s/AKfycbyudeAUiFEMZXsb2iZgTteB8f5fnACPjxNFSnIZy3rNuW-8CSdxFiifUKo8QuW27IOQhA/exec";
 const CRM_BACKEND_VERSAO = '20261113-documentos-3';
 
 // ============================================================
@@ -3710,6 +3710,7 @@ function inicializarEventosBusca() {
         inputBusca.dataset.bound = 'true';
         inputBusca.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); executarBusca(); } });
         inputBusca.addEventListener('input', () => {
+            if (window.crmCancelarBusca) window.crmCancelarBusca();
             clearTimeout(debounceTimerBusca);
             const tipo = buscaTipoSelect ? buscaTipoSelect.value : 'todos';
             const termo = inputBusca.value.trim();
@@ -3779,6 +3780,7 @@ async function executarBusca() { return crmExecutarBusca(); }
 function renderizarResultados() { return crmRenderizarBusca(); }
 
 function limparBusca(recarregarTotal = true) {
+    if (window.crmCancelarBusca) window.crmCancelarBusca();
     clearTimeout(debounceTimerBusca);
     if (buscaRequestController) { buscaRequestController.abort(); buscaRequestController = null; }
     buscaSequencia++;
@@ -8442,20 +8444,52 @@ function crmTokenScore(a, b, fuzzy) {
     if (fuzzy && Math.min(a.length, b.length) >= 4 && crmDistancia(a, b) <= 1) return 52;
     return 0;
 }
+// Busca direcional: uma inicial no cadastro não representa um nome completo digitado.
+function crmTokenBuscaNomeScore(consulta, palavra) {
+    if (consulta === palavra) return 100;
+    if (consulta.length === 1) return palavra.startsWith(consulta) ? 66 : 0;
+    if (palavra.length === 1) return 0;
+    if (palavra.startsWith(consulta)) return 76;
+    if (Math.min(consulta.length, palavra.length) >= 4 && crmDistancia(consulta, palavra) <= 1) return 52;
+    return 0;
+}
 function crmNomeScore(nome, consulta) {
     const a = crmTokensNome(consulta), b = crmTokensNome(nome);
     if (!a.length || !b.length || a.length > b.length) return 0;
-    const used = new Set(); let sum = 0;
-    for (const token of a) {
-        let best = 0, index = -1;
-        b.forEach((word, i) => { if (!used.has(i)) { const score = crmTokenScore(token, word, true); if (score > best) { best = score; index = i; } } });
-        if (!best) return 0; used.add(index); sum += best;
-    }
-    const quality = sum / a.length;
     if (a.join(' ') === b.join(' ')) return 1000;
-    if (quality === 100) return 850;
-    if (quality >= 66) return 700;
-    return 500;
+    // Atribuição de custo mínimo: cada palavra do cadastro só pode ser usada uma vez.
+    // Evita que uma inicial consuma a palavra necessária para outro termo da consulta.
+    const scores = a.map(token => b.map(word => crmTokenBuscaNomeScore(token, word)));
+    const u = Array(a.length + 1).fill(0), v = Array(b.length + 1).fill(0);
+    const p = Array(b.length + 1).fill(0), way = Array(b.length + 1).fill(0);
+    for (let i = 1; i <= a.length; i++) {
+        p[0] = i;
+        let j0 = 0;
+        const minv = Array(b.length + 1).fill(Infinity), used = Array(b.length + 1).fill(false);
+        do {
+            used[j0] = true;
+            const i0 = p[j0];
+            let delta = Infinity, j1 = 0;
+            for (let j = 1; j <= b.length; j++) if (!used[j]) {
+                const score = scores[i0 - 1][j - 1];
+                const cur = (score ? 100 - score : 10000) - u[i0] - v[j];
+                if (cur < minv[j]) { minv[j] = cur; way[j] = j0; }
+                if (minv[j] < delta) { delta = minv[j]; j1 = j; }
+            }
+            for (let j = 0; j <= b.length; j++) {
+                if (used[j]) { u[p[j]] += delta; v[j] -= delta; }
+                else minv[j] -= delta;
+            }
+            j0 = j1;
+        } while (p[j0] !== 0);
+        do { const j1 = way[j0]; p[j0] = p[j1]; j0 = j1; } while (j0 !== 0);
+    }
+    const matched = [];
+    for (let j = 1; j <= b.length; j++) if (p[j]) matched.push(scores[p[j] - 1][j - 1]);
+    if (matched.some(score => !score)) return 0;
+    if (matched.every(score => score === 100)) return 850;
+    if (matched.some(score => score === 52)) return 500;
+    return 700;
 }
 function crmPessoasCompativeis(a, b) {
     a = crmTokensNome(crmSepararNome(a).principal); b = crmTokensNome(crmSepararNome(b).principal);
@@ -8488,7 +8522,7 @@ function crmConsultaCombinada(termo, endereco) {
         const parts = nome.split(/\s*[;|]\s*|\s+\/\s+/);
         if (parts.length > 1) { nome = parts.shift(); rua = parts.join(' '); }
         else {
-            const m = /\s+(?:rua\b|r\.?(?=\s)|av(?:enida)?\.?\s|trav(?:essa)?\.?\s|tv\.?\s|estr(?:ada)?\.?\s)/i.exec(nome);
+            const m = /\s+(?:rua\b|av(?:enida)?\.?\s|trav(?:essa)?\.?\s|tv\.?\s|estr(?:ada)?\.?\s)/i.exec(nome);
             if (m) { rua = nome.slice(m.index).trim(); nome = nome.slice(0, m.index).trim(); }
         }
     }
@@ -8539,7 +8573,7 @@ function crmBuscarCartoes(items, termo, filtros, prepared) {
                 }
             }
             // Nome seguido de rua sem separador: tenta partições somente se o nome inteiro não casou.
-            if (!score && !query.endereco && ['todos', 'nome'].includes(campo)) {
+            if (!score && !query.endereco && campo === 'todos') {
                 const words = String(termo).trim().split(/\s+/);
                 for (let cut = 1; cut < words.length; cut++) {
                     const n = crmNomeScore(item._nome.principal, words.slice(0, cut).join(' '));
@@ -8553,7 +8587,7 @@ function crmBuscarCartoes(items, termo, filtros, prepared) {
             matches.push({ ...publicItem, score: score + addressScore, referencia, correspondencia: referencia ? 'Referência / substituto' : score >= 850 ? 'Nome correspondente' : 'Nome ou endereço semelhante', _data });
         }
     }
-    matches.sort((a, b) => Number(a.referencia) - Number(b.referencia) || Math.floor(b.score/100) - Math.floor(a.score/100) || b._data - a._data || Number(b.linha) - Number(a.linha));
+    matches.sort((a, b) => Number(a.referencia) - Number(b.referencia) || b.score - a.score || b._data - a._data || Number(b.linha) - Number(a.linha));
     return { resultados: matches.map(({ _data, ...item }) => item), total: matches.length, completo: true, campo, limite: matches.length, porStatus: {}, porTipo: {}, porRua: {}, porAno: {} };
 }
 if (typeof module !== 'undefined' && module.exports) module.exports = { crmTexto, crmEndereco, crmNomeScore, crmPessoasCompativeis, crmDataTimestamp, crmPrepararIndice, crmBuscarCartoes, crmConsultaCombinada };
@@ -8594,6 +8628,10 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { crmTexto
         try { return await loading; } catch (err) { console.warn('Base local: ', err.message); return root.crmStore.peek('baseBuscaLocalCRM'); }
         finally { loading = null; }
     };
+    root.crmCancelarBusca = function () {
+        generation++;
+        if (buscaRequestController) { buscaRequestController.abort(); buscaRequestController = null; }
+    };
     root.crmExecutarBusca = async function () {
         clearTimeout(debounceTimerBusca);
         const seq = ++generation;
@@ -8606,9 +8644,15 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { crmTexto
         const queryKey = JSON.stringify([termo, endereco, campo]);
         const queryChanged = queryKey !== previousQuery;
         await root.crmStore.ready;
-        const base = root.crmStore.peek('baseBuscaLocalCRM');
+        if (seq !== generation) return;
+        let base = root.crmStore.peek('baseBuscaLocalCRM');
         let result;
         try {
+            if (!base?.completo) {
+                area.innerHTML = '<div class="busca-empty" role="status">Preparando a busca completa…</div>';
+                base = await root.carregarBaseBuscaLocalCRM();
+                if (seq !== generation) return;
+            }
             if (base?.completo) {
                 // Memoize the parsed index by queue revision + snapshot version.
                 const key = `${base.atualizadoEm}:${root.crmStore.epoch}`;
@@ -8620,9 +8664,29 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { crmTexto
                 const controller = buscaRequestController = new AbortController();
                 result = await fetchFromGS('pesquisarCartoes', { termo, campo, endereco }, controller.signal);
                 if (result?.error || result?.success === false) throw new Error(result.message || result.error);
+                // Valida também respostas do servidor com a regra corrigida. Não promete
+                // cobertura completa quando o servidor devolve apenas parte dos candidatos.
+                const remoto = result || {};
+                result = crmBuscarCartoes(remoto.resultados || [], termo, { campo, endereco });
+                if (remoto.completo !== true) {
+                    result.completo = false;
+                    result.buscaIncompleta = true;
+                }
+                result.resultados.forEach(item => {
+                    const original = (remoto.resultados || []).find(row => Number(row.linha) === Number(item.linha));
+                    if (original) for (const key of ['posicao', 'totalBloco', 'qtdEndereco', 'duplicados']) {
+                        if (original[key] !== undefined) item[key] = original[key];
+                    }
+                });
             }
             if (seq !== generation) return;
             processarResultados(result);
+            if (result.buscaIncompleta) {
+                const aviso = document.createElement('p'); aviso.className = 'busca-empty'; aviso.setAttribute('role', 'status');
+                aviso.textContent = 'Busca parcial: a base completa não está disponível. Pode haver outros cartões. Tente novamente com conexão ou atualize a busca do Apps Script.';
+                area.prepend(aviso);
+                if (contadorBusca) contadorBusca.textContent = `${result.resultados.length} nesta resposta · busca parcial`;
+            }
             if (queryChanged) area.scrollTop = 0;
             previousQuery = queryKey;
         } catch (err) {
@@ -8636,7 +8700,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { crmTexto
         const records = todosResultadosBusca;
         const previousScroll = area.scrollTop;
         area.replaceChildren();
-        if (!records.length) { area.innerHTML = '<div class="busca-empty">Nenhum cartão pendente encontrado. Tente abreviar o nome ou acrescentar o endereço.</div>'; return; }
+        if (!records.length) { area.innerHTML = '<div class="busca-empty">Nenhum cartão pendente corresponde à busca. Confira a grafia ou acrescente o endereço.</div>'; return; }
         const list = document.createDocumentFragment();
         const max = 200;
         for (const item of records.slice(0, max)) {
@@ -8705,7 +8769,7 @@ if (typeof module !== 'undefined' && module.exports) module.exports = { crmTexto
     }
     document.addEventListener('DOMContentLoaded', () => {
         const address = document.getElementById('busca-endereco');
-        address.addEventListener('input', () => { clearTimeout(debounceTimerBusca); debounceTimerBusca = setTimeout(root.crmExecutarBusca, 180); });
+        address.addEventListener('input', () => { root.crmCancelarBusca(); clearTimeout(debounceTimerBusca); debounceTimerBusca = setTimeout(root.crmExecutarBusca, 180); });
         address.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); root.crmExecutarBusca(); } });
         root.crmStore.subscribe(event => {
             if (!['queued', 'synced', 'discarded', 'external', 'base'].includes(event.type)) return;
