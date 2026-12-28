@@ -10,7 +10,7 @@
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
 
 
-    <link rel="stylesheet" href="styles.css?v=20261113-documentos-3">
+    <link rel="stylesheet" href="styles.css?v=20261228-cadastro-cestas-curriculo-1">
 </head>
 <body>
 
@@ -327,20 +327,22 @@
         <div class="modal-box modal-box-large"><span class="close-btn" onclick="fecharModal('modal-curriculo')">×</span><h3>📄 Preencher Currículo</h3>
             <div class="grid-cv" style="margin-bottom:15px;">
                 <div><label>Modelo do Currículo</label><select id="cv-template"><option value="padrao">Padrão</option><option value="moderno">Moderno</option><option value="chic">Chic</option><option value="basico">Básico</option></select></div>
-                <div><label>Foto 3x4</label><input type="file" id="cv-photo-input" accept="image/*" onchange="handlePhotoUpload(event)"><img id="cv-photo-preview" src="" style="display:none; width:75px; height:100px; object-fit:cover; border:1px solid #ccc;"></div>
+                <div><label>Foto 3x4 (opcional)</label><input type="file" id="cv-photo-input" accept="image/*" onchange="handlePhotoUpload(event)"><img id="cv-photo-preview" src="" style="display:none; width:75px; height:100px; object-fit:cover; border:1px solid #ccc;"><button type="button" class="btn-sm" id="cv-remover-foto" onclick="limparFotoCurriculoAoCarregarCRM()" hidden>Remover foto</button></div>
             </div>
             <div class="grid-cv full"><label>Nome Completo</label><input type="text" id="cv-nome" placeholder="Seu nome completo"></div>
+            <div class="grid-cv full"><label for="cv-genero-texto">Gênero para os textos do currículo</label><select id="cv-genero-texto" onchange="atualizarTextosGeneroCurriculoCRM()"><option value="neutro">Não informar / texto neutro</option><option value="feminino">Feminino</option><option value="masculino">Masculino</option></select></div>
             <div class="grid-cv"><div><label>Data de Nascimento</label><input type="date" id="cv-nascimento"></div><div><label>Telefone (1)</label><div style="display:flex; gap:5px;"><input type="text" id="cv-tel-1" placeholder="(XX) XXXXX-XXXX" style="flex:1;"><button class="btn-sm" onclick="adicionarTelefone()" id="btn-add-tel" style="font-size:10px; padding:6px 10px;">+ Tel</button></div><div id="tel-extra-container"><div id="cv-tel-container-2" style="display:none; margin-top:5px;"><label style="font-size:12px;">Telefone (2)</label><input type="text" id="cv-tel-2" style="width:100%;"></div><div id="cv-tel-container-3" style="display:none; margin-top:5px;"><label style="font-size:12px;">Telefone (3)</label><input type="text" id="cv-tel-3" style="width:100%;"></div></div></div></div>
             <div class="grid-cv full"><label>E-mail</label><input type="email" id="cv-email" placeholder="email@exemplo.com"></div>
-            <div class="grid-cv" style="grid-template-columns:1fr 2fr;"><div><label>CEP</label><input type="text" id="cv-cep" placeholder="00000-000" onblur="buscarCEP()" maxlength="9"></div><div><label>Nº da Residência</label><input type="text" id="cv-numero" placeholder="Ex: 123"></div></div>
-            <div class="grid-cv" style="grid-template-columns:2fr 1fr 2fr;"><div><label>Logradouro</label><input type="text" id="cv-logradouro" readonly></div><div><label>Bairro</label><input type="text" id="cv-bairro" readonly></div><div><label>Cidade - UF</label><input type="text" id="cv-cidade" readonly></div></div>
-            <div class="grid-cv full"><label>Objetivo Profissional</label><textarea id="cv-objetivo" rows="2">Profissional proativo, dinâmico e engajado, em busca de uma oportunidade para aplicar minhas habilidades e contribuir para o crescimento da empresa.</textarea></div>
+            <div class="grid-cv" style="grid-template-columns:1fr 2fr;"><div><label>CEP (opcional)</label><input type="text" id="cv-cep" placeholder="00000-000" onblur="buscarCEP()" maxlength="9"></div><div><label>Nº da Residência</label><input type="text" id="cv-numero" placeholder="Ex: 123"></div></div>
+            <div class="grid-cv" style="grid-template-columns:2fr 1fr 2fr;"><div><label>Logradouro</label><input type="text" id="cv-logradouro" placeholder="Rua ou avenida"></div><div><label>Bairro</label><input type="text" id="cv-bairro" placeholder="Bairro"></div><div><label>Cidade - UF</label><input type="text" id="cv-cidade" placeholder="Cidade - UF"></div></div>
+            <div id="cv-cep-status" role="status" aria-live="polite"></div>
+            <div class="grid-cv full"><label>Objetivo Profissional</label><textarea id="cv-objetivo" rows="2">Busco uma oportunidade para aplicar minhas habilidades, aprender e contribuir com os resultados da empresa.</textarea></div>
             <div class="grid-cv full" style="border-bottom:1px solid #ddd; padding-bottom:10px; margin-bottom:10px;">
                 <div style="display:flex; justify-content:space-between;"><label style="margin:0;">Formação & Cursos (Máx 3)</label><button class="btn-sm" onclick="adicionarCurso()" style="font-size:10px; padding:4px 12px;">+ Adicionar Curso</button></div>
                 <div id="cursos-container"></div>
             </div>
             <div class="grid-cv full"><div style="display:flex; justify-content:space-between;"><label style="margin:0;">Experiência Profissional (Máx 6)</label><button class="btn-sm" onclick="adicionarExperiencia()" style="font-size:10px; padding:4px 12px;">+ Adicionar Experiência</button></div><div id="exp-container"></div></div>
-            <div class="grid-cv full"><label>Habilidades / Competências</label><textarea id="cv-habilidades" rows="3">Trabalho em equipe, Comunicação eficaz, Proatividade, Organização</textarea></div>
+            <div class="grid-cv full"><label>Habilidades / Competências</label><textarea id="cv-habilidades" rows="3">Trabalho em equipe, Comunicação eficaz, Proatividade, Organização, Compromisso com resultados</textarea><small>Edite os textos para refletir as habilidades e os objetivos reais da pessoa.</small></div>
             <div class="modal-actions" style="justify-content:center; margin-top:20px;"><button class="btn-cancel" onclick="fecharModal('modal-curriculo')">Cancelar</button><button class="btn-primary" onclick="gerarCurriculo()" style="width:auto; padding:10px 30px;">🎯 Gerar Currículo</button></div>
         </div>
     </div>
@@ -405,6 +407,6 @@
         </div>
     </div>
 
-    <script src="script.js?v=20261207-busca-rapida-2"></script>
+    <script src="script.js?v=20261228-cadastro-cestas-curriculo-1"></script>
 </body>
 </html>
