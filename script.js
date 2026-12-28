@@ -2865,17 +2865,18 @@ function handlePhotoUpload(event) {
     reader.readAsDataURL(file);
 }
 
+const OBJETIVO_PADRAO_CURRICULO_CRM = 'Busco uma oportunidade de trabalho para desenvolver minha experiência profissional e contribuir com a equipe.';
 const TEXTOS_CURRICULO_CRM = {
     neutro: {
-        objetivo: 'Busco uma oportunidade para aplicar minhas habilidades, aprender e contribuir com os resultados da empresa.',
+        objetivo: OBJETIVO_PADRAO_CURRICULO_CRM,
         habilidades: 'Trabalho em equipe, Comunicação eficaz, Proatividade, Organização, Compromisso com resultados'
     },
     feminino: {
-        objetivo: 'Sou uma profissional proativa, dinâmica e comprometida, em busca de uma oportunidade para aplicar minhas habilidades, aprender e contribuir com os resultados da empresa.',
+        objetivo: OBJETIVO_PADRAO_CURRICULO_CRM,
         habilidades: 'Trabalho em equipe, Comunicação eficaz, Proativa, Organizada, Comprometida com resultados'
     },
     masculino: {
-        objetivo: 'Sou um profissional proativo, dinâmico e comprometido, em busca de uma oportunidade para aplicar minhas habilidades, aprender e contribuir com os resultados da empresa.',
+        objetivo: OBJETIVO_PADRAO_CURRICULO_CRM,
         habilidades: 'Trabalho em equipe, Comunicação eficaz, Proativo, Organizado, Comprometido com resultados'
     }
 };
@@ -2884,14 +2885,19 @@ function atualizarTextosGeneroCurriculoCRM() {
     const genero = document.getElementById('cv-genero-texto')?.value || 'neutro';
     const textos = TEXTOS_CURRICULO_CRM[genero] || TEXTOS_CURRICULO_CRM.neutro;
     const legados = {
-        objetivo: 'Profissional proativo, dinâmico e engajado, em busca de uma oportunidade para aplicar minhas habilidades e contribuir para o crescimento da empresa.',
-        habilidades: 'Trabalho em equipe, Comunicação eficaz, Proatividade, Organização'
+        objetivo: [
+            'Profissional proativo, dinâmico e engajado, em busca de uma oportunidade para aplicar minhas habilidades e contribuir para o crescimento da empresa.',
+            'Busco uma oportunidade para aplicar minhas habilidades, aprender e contribuir com os resultados da empresa.',
+            'Sou uma profissional proativa, dinâmica e comprometida, em busca de uma oportunidade para aplicar minhas habilidades, aprender e contribuir com os resultados da empresa.',
+            'Sou um profissional proativo, dinâmico e comprometido, em busca de uma oportunidade para aplicar minhas habilidades, aprender e contribuir com os resultados da empresa.'
+        ],
+        habilidades: ['Trabalho em equipe, Comunicação eficaz, Proatividade, Organização']
     };
     for (const campo of ['objetivo', 'habilidades']) {
         const input = document.getElementById('cv-' + campo);
         if (!input) continue;
         const valor = input.value.trim();
-        const padrao = !valor || valor === legados[campo] || Object.values(TEXTOS_CURRICULO_CRM).some(t => t[campo] === valor);
+        const padrao = !valor || legados[campo].includes(valor) || Object.values(TEXTOS_CURRICULO_CRM).some(t => t[campo] === valor);
         // A troca de gênero adapta somente sugestões. Nunca substitui um texto personalizado.
         if (padrao) input.value = textos[campo];
     }
@@ -3205,6 +3211,7 @@ async function gerarCurriculo() {
         alert("Por favor, preencha pelo menos o Nome Completo.");
         return;
     }
+    atualizarTextosGeneroCurriculoCRM();
     // Sempre que o PDF for gerado, o cadastro também é salvo/atualizado
     // na planilha CURRICULOS para ficar disponível no autopreenchimento.
     try {
