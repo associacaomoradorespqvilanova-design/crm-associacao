@@ -6395,7 +6395,8 @@ const whatsappCRMState = {
     carregando: false,
     atualizandoTelefones: false,
     relatorio: [],
-    relatorioAberto: false
+    relatorioAberto: false,
+    enviosAbertos: new Map()
 };
 
 function localizarBotaoWhatsapp() {
@@ -6694,6 +6695,20 @@ function garantirModalWhatsapp() {
             background: #d8ddd9;
             color: #79827b;
         }
+        #modal-whatsapp-crm .wa-acoes {
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+        }
+        #modal-whatsapp-crm .wa-confirmar { background: #215b3a; box-shadow: none; }
+        #modal-whatsapp-crm .wa-copiar { background: #edf6ef; color: #285c32; box-shadow: none; }
+        #modal-whatsapp-crm .wa-launch-status {
+            margin: 0 0 12px;
+            color: #285c32;
+            font-size: 13px;
+            line-height: 1.5;
+        }
+        #modal-whatsapp-crm #wa-mensagem-copiar { width: 100%; min-height: 100px; margin-bottom: 12px; }
         #modal-whatsapp-crm .wa-enviado {
             min-width: 150px;
             text-align: center;
@@ -6784,6 +6799,8 @@ function garantirModalWhatsapp() {
                     <div id="wa-report-list" class="wa-report-list"></div>
                 </div>
 
+                <p id="wa-launch-status" class="wa-launch-status" role="status">Abra o aplicativo, envie a mensagem e depois clique em <b>Confirmar envio</b>. Se o navegador perguntar, permita abrir o WhatsApp.</p>
+                <textarea id="wa-mensagem-copiar" aria-label="Mensagem para copiar" readonly hidden></textarea>
                 <div id="wa-lista-crm" class="wa-lista"></div>
             </div>
         </div>
@@ -7062,6 +7079,37 @@ function mensagemPadraoWhatsapp(item) {
     return `Olá, ${nome}! Informamos que ${plural ? 'seus cartões já estão aqui e estão disponíveis' : 'seu cartão já está aqui e está disponível'} para retirada na Associação.`;
 }
 
+function criarLinkAplicativoWhatsapp(telefone, mensagem) {
+    const numero = normalizarTelefoneWhatsappLink(telefone);
+    return numero ? `whatsapp://send?phone=${numero}&text=${encodeURIComponent(mensagem)}` : '';
+}
+
+function localizarItemWhatsappCRM(chaveCodificada) {
+    let chave;
+    try { chave = decodeURIComponent(String(chaveCodificada || '')); }
+    catch (_) { return null; }
+    return whatsappCRMState.itens.find(item => String(item.chave) === chave) || null;
+}
+
+function assinaturaEnvioWhatsappCRM(item) {
+    return JSON.stringify([
+        normalizarTelefoneWhatsappLink(item.telefone),
+        (Array.isArray(item.linhas) ? item.linhas : []).map(String).sort(),
+        mensagemPadraoWhatsapp(item),
+        (Array.isArray(item.numeros) ? item.numeros : []).map(String).sort()
+    ]);
+}
+
+function envioAbertoWhatsappCRM(item) {
+    const envio = whatsappCRMState.enviosAbertos.get(String(item.chave));
+    return envio && envio.assinatura === assinaturaEnvioWhatsappCRM(item) ? envio : null;
+}
+
+function informarAberturaWhatsappCRM(texto) {
+    const status = document.getElementById('wa-launch-status');
+    if (status) status.textContent = texto;
+}
+
 function formatarDataHoraWhatsapp(valor) {
     const d = new Date(valor);
     if (isNaN(d.getTime())) return '';
@@ -7086,6 +7134,11 @@ function renderizarWhatsappPendentes() {
     const lista = document.getElementById('wa-lista-crm');
     if (!lista) return;
 
+    const totalEnviar = document.getElementById('wa-total-enviar');
+    const totalEnviado = document.getElementById('wa-total-enviado');
+    if (totalEnviar) totalEnviar.textContent = whatsappCRMState.itens.filter(item => !item.enviado).length;
+    if (totalEnviado) totalEnviado.textContent = whatsappCRMState.itens.filter(item => item.enviado).length;
+
     let itens;
     if (whatsappCRMState.aba === 'enviado') {
         itens = whatsappCRMState.itens.filter(item => item.enviado);
@@ -7101,7 +7154,7 @@ function renderizarWhatsappPendentes() {
     }
 
     lista.innerHTML = itens.map(item => {
-        const chave = encodeURIComponent(String(item.chave || ''));
+        const chave = encodeURIComponent(String(item.chave || '')).replace(/'/g, '%27');
         const telefone = formatarTelefoneWhatsappTela(item.telefone);
         const numeros = Array.isArray(item.numeros) && item.numeros.length
             ? item.numeros.join(', ')
@@ -7117,7 +7170,13 @@ function renderizarWhatsappPendentes() {
                     <small>${escapeHtml(textoRetornoWhatsapp(item.retornaEm))}</small>
                 </div>`;
         } else {
-            acao = `<button type="button" class="wa-send" onclick="enviarMensagemWhatsappCRM('${chave}')">💬 Enviar mensagem</button>`;
+            const envio = envioAbertoWhatsappCRM(item);
+            const desabilitado = envio?.confirmando ? 'disabled' : '';
+            acao = `<div class="wa-acoes">
+                <button type="button" class="wa-send" ${desabilitado} onclick="enviarMensagemWhatsappCRM('${chave}')">💬 Abrir aplicativo</button>
+                ${envio ? `<button type="button" class="wa-send wa-confirmar" ${desabilitado} onclick="confirmarEnvioWhatsappCRM('${chave}')">${envio.confirmando ? 'Registrando…' : '✓ Confirmar envio'}</button>
+                <button type="button" class="wa-send wa-copiar" ${desabilitado} onclick="copiarMensagemWhatsappCRM('${chave}')">Copiar mensagem</button>` : ''}
+            </div>`;
         }
 
         return `
@@ -7135,10 +7194,9 @@ function renderizarWhatsappPendentes() {
     }).join('');
 }
 
-async function enviarMensagemWhatsappCRM(chaveCodificada) {
-    const chave = decodeURIComponent(String(chaveCodificada || ''));
-    const item = whatsappCRMState.itens.find(i => String(i.chave) === chave);
-    if (!item) return;
+function enviarMensagemWhatsappCRM(chaveCodificada) {
+    const item = localizarItemWhatsappCRM(chaveCodificada);
+    if (!item || item.enviado || envioAbertoWhatsappCRM(item)?.confirmando) return;
 
     const telefone = normalizarTelefoneWhatsappLink(item.telefone);
     if (!telefone) {
@@ -7147,33 +7205,90 @@ async function enviarMensagemWhatsappCRM(chaveCodificada) {
     }
 
     const mensagem = mensagemPadraoWhatsapp(item);
-    const url = `https://wa.me/${telefone}?text=${encodeURIComponent(mensagem)}`;
+    const campoCopiar = document.getElementById('wa-mensagem-copiar');
+    if (campoCopiar) { campoCopiar.value = ''; campoCopiar.hidden = true; }
+    const link = document.createElement('a');
+    link.href = criarLinkAplicativoWhatsapp(telefone, mensagem);
+    document.body.appendChild(link);
+    let falhaAbertura = false;
+    try {
+        // Sem await ou janela HTTP: o protocolo é acionado durante o clique do usuário.
+        link.click();
+    } catch (erro) {
+        falhaAbertura = true;
+    } finally {
+        link.remove();
+    }
+    // O navegador não confirma se o aplicativo abriu ou se a mensagem foi enviada.
+    whatsappCRMState.enviosAbertos.set(String(item.chave), {
+        assinatura: assinaturaEnvioWhatsappCRM(item),
+        linhas: Array.isArray(item.linhas) ? item.linhas.slice() : [],
+        mensagem,
+        confirmando: false
+    });
+    informarAberturaWhatsappCRM(falhaAbertura
+        ? 'Não foi possível solicitar a abertura do aplicativo. Use Copiar mensagem e envie pelo WhatsApp antes de confirmar.'
+        : 'Envie a mensagem no aplicativo e depois clique em Confirmar envio. Se ele não abrir, use Copiar mensagem e envie manualmente.');
+    renderizarWhatsappPendentes();
+}
 
-    // Abre imediatamente para não ser bloqueado pelo navegador.
-    const janela = window.open(url, '_blank');
-    if (!janela) {
-        alert('O navegador bloqueou a abertura do WhatsApp. Permita pop-ups para este site.');
+async function copiarMensagemWhatsappCRM(chaveCodificada) {
+    const item = localizarItemWhatsappCRM(chaveCodificada);
+    const envio = item && envioAbertoWhatsappCRM(item);
+    if (!envio || item.enviado) return;
+    try {
+        if (!navigator.clipboard?.writeText) throw new Error('Área de transferência indisponível');
+        await navigator.clipboard.writeText(envio.mensagem);
+        informarAberturaWhatsappCRM('Mensagem copiada. Cole na conversa do WhatsApp e envie antes de confirmar o envio aqui.');
+    } catch (_) {
+        const campo = document.getElementById('wa-mensagem-copiar');
+        if (campo) {
+            campo.value = envio.mensagem;
+            campo.hidden = false;
+            campo.focus();
+            campo.select();
+        }
+        informarAberturaWhatsappCRM('Copie o texto selecionado e envie pelo WhatsApp. Depois, confirme o envio aqui.');
+    }
+}
+
+async function confirmarEnvioWhatsappCRM(chaveCodificada) {
+    const item = localizarItemWhatsappCRM(chaveCodificada);
+    if (!item || item.enviado) return;
+    const envio = envioAbertoWhatsappCRM(item);
+    if (!envio) {
+        informarAberturaWhatsappCRM('Os dados desta pessoa mudaram ou a conversa ainda não foi aberta. Clique em Abrir aplicativo e confira a mensagem antes de confirmar.');
+        renderizarWhatsappPendentes();
         return;
     }
-
-    // O CRM registra o clique/abertura como envio. O WhatsApp não fornece
-    // confirmação de que a pessoa realmente apertou o botão Enviar.
+    if (envio.confirmando) return;
+    if (!envio.linhas.length) {
+        informarAberturaWhatsappCRM('Atualize a lista antes de registrar o envio desta pessoa.');
+        return;
+    }
+    envio.confirmando = true;
+    renderizarWhatsappPendentes();
     try {
-        await postParaGoogleSheets('marcarWhatsappEnviado', { linhas: item.linhas });
+        await postParaGoogleSheets('marcarWhatsappEnviado', { linhas: envio.linhas });
 
-        // Atualização otimista: move imediatamente para a aba ENVIADO.
+        const atual = localizarItemWhatsappCRM(chaveCodificada);
         const agora = new Date();
-        item.enviado = true;
-        item.enviadoEm = agora.toISOString();
-        item.retornaEm = new Date(agora.getTime() + (3 * 24 * 60 * 60 * 1000)).toISOString();
-
+        if (atual && envioAbertoWhatsappCRM(atual) === envio) {
+            atual.enviado = true;
+            atual.enviadoEm = agora.toISOString();
+            atual.retornaEm = new Date(agora.getTime() + (3 * 24 * 60 * 60 * 1000)).toISOString();
+        }
+        if (whatsappCRMState.enviosAbertos.get(String(item.chave)) === envio) {
+            whatsappCRMState.enviosAbertos.delete(String(item.chave));
+        }
+        informarAberturaWhatsappCRM('Confirmação registrada no CRM.');
         renderizarWhatsappPendentes();
-
-        // Confirma com o servidor em seguida.
         setTimeout(() => carregarWhatsappPendentes(), 900);
     } catch (erro) {
+        envio.confirmando = false;
         console.error('Erro ao registrar envio do WhatsApp:', erro);
-        alert('O WhatsApp foi aberto, mas o CRM não conseguiu registrar o envio. Tente atualizar o modal.');
+        informarAberturaWhatsappCRM('Não foi possível registrar a confirmação. Tente Confirmar envio novamente.');
+        renderizarWhatsappPendentes();
     }
 }
 
