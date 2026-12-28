@@ -7076,7 +7076,7 @@ function normalizarTelefoneWhatsappLink(valor) {
 function mensagemPadraoWhatsapp(item) {
     const nome = String(item.nome || '').trim();
     const plural = Number(item.quantidadeCartoes || 0) > 1;
-    return `Olá, ${nome}! Informamos que ${plural ? 'seus cartões já estão aqui e estão disponíveis' : 'seu cartão já está aqui e está disponível'} para retirada na Associação.`;
+    return `Olá, ${nome}! Informamos que ${plural ? 'seus cartões já estão aqui e estão disponíveis' : 'seu cartão já está aqui e está disponível'} para retirada na Associação. Horário de Funcionamento : de 9h ás 17h.`;
 }
 
 function criarLinkAplicativoWhatsapp(telefone, mensagem) {
