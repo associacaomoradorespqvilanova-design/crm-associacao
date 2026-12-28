@@ -96,6 +96,32 @@
             </div>
         </div>
 
+        <section id="documentos-cartorio-home" aria-label="Controle de documentos do cartório">
+            <div class="dc-top">
+                <input id="documentos-cartorio-busca" type="search" placeholder="Buscar documento por nome, número ou telefone" aria-label="Buscar documento por nome, número ou telefone">
+                <button type="button" onclick="carregarDocumentosCartorioCRM(true)">Atualizar documentos</button>
+            </div>
+            <p id="documentos-cartorio-status" role="status">Selecione um documento para acompanhar o cartório e a entrega.</p>
+            <div class="dc-grid">
+                <div class="panel">
+                    <div class="panel-header"><h3>DOCUMENTOS PARA CARTÓRIO</h3><span id="documentos-cartorio-total" class="dc-contador">—</span></div>
+                    <div id="documentos-para-cartorio" class="dc-list"></div>
+                </div>
+                <div class="panel">
+                    <div class="panel-header"><h3>DOCUMENTOS PARA ENTREGAR</h3><span id="documentos-entregar-total" class="dc-contador">—</span></div>
+                    <div id="documentos-para-entregar" class="dc-list"></div>
+                </div>
+            </div>
+            <details><summary>Arte para avisar que o documento está pronto</summary>
+                <img id="documentos-cartorio-arte" alt="Seu documento está pronto. Segunda a sexta, das 09h às 12h e das 13h às 17h. Almoço das 12h às 13h." width="200" height="200" loading="lazy">
+                <button type="button" id="documentos-cartorio-copiar-arte" onclick="copiarArteDocumentoCartorioCRM()">Copiar imagem</button>
+                <a id="documentos-cartorio-baixar-arte" class="dc-link" download="Seu_documento_esta_pronto.png">Baixar imagem</a>
+                <p>Cole a imagem na conversa do aplicativo com Ctrl+V e envie.</p>
+                <p id="documentos-cartorio-arte-status" role="status"></p>
+            </details>
+            <textarea id="documentos-cartorio-mensagem" aria-label="Mensagem de aviso para copiar" readonly hidden></textarea>
+        </section>
+
         <div style="margin-top:25px; width:100%;">
             <div class="panel" style="margin-top:15px;">
                 <div class="panel-header"><h3>📋 PENDENTES CESTA (MÊS ATUAL)</h3><button class="btn-sm" onclick="abrirModal('modal-cesta')" style="background:#4a7c2e; color:#fff;">+ Gerenciar</button></div>
@@ -408,6 +434,6 @@
         </div>
     </div>
 
-    <script src="script.js?v=20261228-aviso-cartao-embutido-7"></script>
+    <script src="script.js?v=20261228-documentos-cartorio-8"></script>
 </body>
 </html>
