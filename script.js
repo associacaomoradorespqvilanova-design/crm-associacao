@@ -1,8 +1,8 @@
 // ============================================================
 // CONFIGURA\u00C7\u00C3O DA API
 // ============================================================
-const URL_API_GS = "https://script.google.com/macros/s/AKfycby9wjZwO-MNqvWm-xTfm0fTCH8Ax1rS4uXN9JAt_meT3ASNLyPY7TfdctPXpFZGYnRsig/exec";
-const CRM_BACKEND_VERSAO = '20261113-documentos-3';
+const URL_API_GS = "https://script.google.com/macros/s/AKfycbxg9jcvXEr-RWZYFFAbC_cBp3fsFOz7of6zqJxnEOUaCmh29A0HziiX_vS1QqMQz69_Gw/exec";
+const CRM_BACKEND_VERSAO = '20261228-cadastro-cestas-curriculo-1';
 
 // ============================================================
 // GET VIA JSONP
@@ -160,6 +160,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }, 45000);
 
     inicializarEventosBusca();
+    inicializarBuscaCestaCRM();
     inicializarBotaoWhatsapp();
     inicializarBotoesDocumentosAntigos();
     setTimeout(() => inicializarBotaoLembretesCRM(), 350);
@@ -1846,15 +1847,70 @@ window.addEventListener('beforeunload', () => {
 // ============================================================
 function normalizeString(s) { if(!s&&s!==0)return""; return s.toString().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\s+/g,' ').toLowerCase().trim(); }
 function headerToId(lbl) { if(!lbl&&lbl!==0)lbl=""; return lbl.toString().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-zA-Z0-9]+/g,'_').replace(/^_+|_+$/g,'').replace(/_+/g,'_').toUpperCase(); }
-const cestaState = { names:[], types:[], currentLine:null, currentDados:[], qrCodeInstance:null };
+const cestaState = { names:[], types:[], currentLine:null, currentDados:[], qrCodeInstance:null,
+    carregamento: null, versaoBusca: 0, pendentesVisiveis: 100, assinaturaPendentes: '', nomesIndice: [] };
 async function abrirModalCesta() {
     const modal = document.getElementById('modal-cesta');
     if (!modal) return;
     modal.classList.add('active');
-    await carregarNomesCesta(); await carregarTiposCesta(); await renderizarPendentesCestaHome(); const scannerInput = document.getElementById('cesta-scanner-input'); if(scannerInput) setTimeout(()=>{scannerInput.focus();},300); 
+    document.getElementById('cesta-search')?.focus();
+    if (!cestaState.carregamento) {
+        // Consultas independentes não precisam esperar umas pelas outras.
+        cestaState.carregamento = Promise.allSettled([
+            carregarNomesCesta(), carregarTiposCesta(), renderizarPendentesCestaHome()
+        ]).then(resultados => {
+            const falhas = resultados.filter(r => r.status === 'rejected');
+            if (falhas.length) console.warn('Parte dos dados de cesta não pôde ser atualizada.', falhas);
+        }).finally(() => { cestaState.carregamento = null; });
+    }
+    return cestaState.carregamento;
 }
 const abrirModalOriginal=abrirModal; abrirModal=function(id){ if(id==='modal-cesta'){abrirModalCesta();return;} abrirModalOriginal(id); };
-async function carregarNomesCesta() { const res=await fetchFromGS('buscarTodosNomesCesta'); cestaState.names=res||[]; }
+async function carregarNomesCesta() {
+    const res = await fetchFromGS('buscarTodosNomesCesta');
+    cestaState.names = Array.isArray(res) ? res : [];
+    cestaState.nomesIndice = cestaState.names.map(nome => ({ nome, chave: normalizeString(nome) }));
+}
+
+function inicializarBuscaCestaCRM() {
+    const input = document.getElementById('cesta-search');
+    const sugestoes = document.getElementById('cesta-suggestions');
+    const botao = document.getElementById('cesta-btnSearch');
+    if (!input || !sugestoes || !botao || input.dataset.buscaPronta) return;
+    input.dataset.buscaPronta = '1';
+    const buscar = () => {
+        sugestoes.style.display = 'none';
+        const nome = input.value.trim();
+        if (nome) return buscarEPreencherCesta(nome);
+    };
+    botao.addEventListener('click', buscar);
+    input.addEventListener('keydown', e => {
+        if (e.key === 'Enter') { e.preventDefault(); buscar(); }
+        if (e.key === 'Escape') sugestoes.style.display = 'none';
+    });
+    input.addEventListener('input', () => {
+        // Digitar não inicia consultas à planilha nem permite uma busca anterior preencher outro nome.
+        cestaState.versaoBusca++;
+        botao.textContent = 'Buscar';
+        cestaState.currentLine = null;
+        document.getElementById('cesta-formArea').style.display = 'none';
+        const termo = normalizeString(input.value);
+        sugestoes.replaceChildren();
+        if (termo.length < 2) { sugestoes.style.display = 'none'; return; }
+        const nomes = cestaState.nomesIndice.filter(item => item.chave.includes(termo)).slice(0, 20);
+        const fragmento = document.createDocumentFragment();
+        nomes.forEach(item => {
+            const opcao = document.createElement('button');
+            opcao.type = 'button';
+            opcao.className = 'cesta-sugestao';
+            opcao.textContent = item.nome;
+            opcao.addEventListener('click', () => { input.value = item.nome; buscar(); });
+            fragmento.appendChild(opcao);
+        });
+        sugestoes.appendChild(fragmento);
+        sugestoes.style.display = nomes.length ? 'block' : 'none';
+    });
+}
 async function carregarTiposCesta() { const res=await fetchFromGS('listarTiposCesta'); cestaState.types=res||[]; const input=document.getElementById('cesta-tipos-input'); if(input) input.value=cestaState.types.join(', '); }
 function editarTiposCestaUI() { const e=document.getElementById('cesta-tipos-editor'); if(e) e.style.display=e.style.display==='none'?'block':'none'; }
 function fecharEditorTipos() { const e=document.getElementById('cesta-tipos-editor'); if(e) e.style.display='none'; }
@@ -1865,6 +1921,9 @@ async function renderizarPendentesCestaHome() {
         const list = await fetchFromGS('listarPendentesMesAtual');
         const container = document.getElementById('cesta-pendentes-home');
         if (!container) return;
+        const assinatura = JSON.stringify([cestaState.pendentesVisiveis, list]);
+        if (assinatura === cestaState.assinaturaPendentes) return;
+        cestaState.assinaturaPendentes = assinatura;
         container.innerHTML = '';
         container.style.display = 'flex';
         container.style.flexDirection = 'column';
@@ -1873,7 +1932,8 @@ async function renderizarPendentesCestaHome() {
             container.innerHTML = '<div style="color:#4a7c2e; font-weight:600; padding:10px;">\u2705 Todos os cadastros do m\u00EAs atual est\u00E3o em dia!</div>';
             return;
         }
-        list.forEach(item => {
+        const fragmento = document.createDocumentFragment();
+        list.slice(0, cestaState.pendentesVisiveis).forEach(item => {
             const nomeLimpo = item.nome || '';
             const card = document.createElement('div');
             card.className = 'pending-item-card';
@@ -1904,14 +1964,56 @@ async function renderizarPendentesCestaHome() {
             actions.appendChild(btnDelete);
             card.appendChild(content);
             card.appendChild(actions);
-            container.appendChild(card);
+            fragmento.appendChild(card);
         });
-    } catch (e) { console.error(e); const c=document.getElementById('cesta-pendentes-home'); if(c)c.innerHTML='<span style="color:#888;">Erro ao carregar pendentes.</span>'; }
+        if (list.length > cestaState.pendentesVisiveis) {
+            const mais = document.createElement('button');
+            mais.type = 'button'; mais.className = 'btn-sm';
+            mais.textContent = `Mostrar mais (${cestaState.pendentesVisiveis} de ${list.length})`;
+            mais.onclick = () => { cestaState.pendentesVisiveis += 100; renderizarPendentesCestaHome(); };
+            fragmento.appendChild(mais);
+        }
+        container.appendChild(fragmento);
+    } catch (e) { cestaState.assinaturaPendentes = ''; console.error(e); const c=document.getElementById('cesta-pendentes-home'); if(c)c.innerHTML='<span style="color:#888;">Erro ao carregar pendentes.</span>'; }
 }
-async function abrirModalCestaComNome(nome){abrirModal('modal-cesta');setTimeout(()=>{buscarEPreencherCesta(nome,false);},300);}
+async function abrirModalCestaComNome(nome) {
+    const carregamento = abrirModalCesta();
+    await buscarEPreencherCesta(nome, false);
+    await carregamento;
+}
 async function editarNomePendente(nomeAntigo,linha){const novoNome=prompt(`Digite o novo nome para "${nomeAntigo}":`,nomeAntigo);if(novoNome===null)return;if(novoNome.trim()===''){alert("O nome n\u00E3o pode estar vazio.");return;}await postParaGoogleSheets('editarNomeMoradorCesta',{linha,novoNome:novoNome.trim().toUpperCase()});alert("\u2705 Nome salvo neste computador. Sincronização em segundo plano.");await renderizarPendentesCestaHome();await carregarNomesCesta();}
 async function deletarPendente(linha,nome){if(!confirm(`Tem certeza que deseja EXCLUIR permanentemente o cadastro de "${nome}"?`))return;await postParaGoogleSheets('deletarMoradorCesta',{linha});alert("\u2705 Exclusão salva neste computador. Sincronização em segundo plano.");await renderizarPendentesCestaHome();await carregarNomesCesta();}
-async function buscarEPreencherCesta(nome,isQRCode=false){try{const resp=await fetchFromGS('buscarMoradorCesta',{nome});if(!resp||!resp.dados){alert(isQRCode?"\u274C Morador n\u00E3o encontrado na planilha.":"\u274C Morador n\u00E3o encontrado.");return;}cestaState.currentLine=resp.linha;cestaState.currentDados=resp.dados;renderFormCesta(resp.dados);if(isQRCode){const confirmar=confirm(`Deseja marcar a cesta como ENTREGUE para ${nome} (com a data de hoje)?`);if(confirmar){const monthLabels=["JANEIRO","FEVEREIRO","MAR\u00C7O","ABRIL","MAIO","JUNHO","JULHO","AGOSTO","SETEMBRO","OUTUBRO","NOVEMBRO","DEZEMBRO"];const todayIndex=new Date().getMonth();const today=new Date();const dia=String(today.getDate()).padStart(2,'0');const mes=String(today.getMonth()+1).padStart(2,'0');const monthId=headerToId(monthLabels[todayIndex]);const monthField=document.getElementById(monthId);if(monthField){monthField.value=`${dia}/${mes}`;atualizarMesesUICesta();await salvarCestaAutomatico();alert("\u2705 Cesta entregue com sucesso!");}else alert("Erro ao encontrar o m\u00EAs atual para marcar.");}}}catch(e){console.error(e);alert(isQRCode?"Erro ao buscar os dados via QR Code.":"Erro ao buscar os dados.");}}
+async function buscarEPreencherCesta(nome, isQRCode = false) {
+    const versao = ++cestaState.versaoBusca;
+    cestaState.currentLine = null;
+    document.getElementById('cesta-search').value = nome;
+    document.getElementById('cesta-formArea').style.display = 'none';
+    const botao = document.getElementById('cesta-btnSearch');
+    botao.textContent = 'Buscando…';
+    try {
+        const resp = await fetchFromGS('buscarMoradorCesta', { nome });
+        if (versao !== cestaState.versaoBusca) return;
+        if (!resp || !Array.isArray(resp.dados)) { alert('Morador não encontrado. Confira o nome completo.'); return; }
+        cestaState.currentLine = resp.linha;
+        cestaState.currentDados = resp.dados;
+        renderFormCesta(resp.dados);
+        if (isQRCode && confirm(`Deseja marcar a cesta como ENTREGUE para ${nome} (com a data de hoje)?`)) {
+            const meses = ['JANEIRO', 'FEVEREIRO', 'MARÇO', 'ABRIL', 'MAIO', 'JUNHO', 'JULHO', 'AGOSTO', 'SETEMBRO', 'OUTUBRO', 'NOVEMBRO', 'DEZEMBRO'];
+            const hoje = new Date();
+            const campo = document.getElementById(headerToId(meses[hoje.getMonth()]));
+            if (campo) {
+                campo.value = `${String(hoje.getDate()).padStart(2, '0')}/${String(hoje.getMonth() + 1).padStart(2, '0')}`;
+                atualizarMesesUICesta();
+                await salvarCestaAutomatico();
+            }
+        }
+    } catch (erro) {
+        if (versao === cestaState.versaoBusca) alert('Não foi possível buscar o morador. Tente novamente.');
+        console.error(erro);
+    } finally {
+        if (versao === cestaState.versaoBusca) botao.textContent = 'Buscar';
+    }
+}
 function renderFormCesta(dadosArray){
     const formArea = document.getElementById('cesta-formArea'); if(!formArea) return; formArea.style.display='block';
     const panelPendentes = document.getElementById('cesta-panelPendentes'); if(panelPendentes) panelPendentes.style.display='none';
@@ -2407,6 +2509,8 @@ function coletarDadosCurriculoCRM() {
 
 function limparFotoCurriculoAoCarregarCRM() {
     state.fotoBase64 = null;
+    const remover = document.getElementById('cv-remover-foto');
+    if (remover) remover.hidden = true;
 
     const preview = document.getElementById('cv-photo-preview');
 
@@ -2467,6 +2571,8 @@ function preencherCurriculoComDadosCRM(registro) {
         limparFotoCurriculoAoCarregarCRM();
 
         const campos = registro.dados.campos || {};
+        const genero = document.getElementById('cv-genero-texto');
+        if (genero) genero.value = campos['cv-genero-texto']?.value || 'neutro';
 
         Object.entries(campos).forEach(([id, info]) => {
             const el = document.getElementById(id);
@@ -2553,6 +2659,7 @@ function preencherCurriculoComDadosCRM(registro) {
         });
 
         preencherTelefonesVisiveisCurriculoCRM();
+        atualizarTextosGeneroCurriculoCRM();
 
         curriculoCRMState.ultimoNomeCarregado =
             normalizarNomeCurriculoCRM(
@@ -2747,6 +2854,8 @@ function handlePhotoUpload(event) {
             }
             ctx.drawImage(img, srcX, srcY, srcWidth, srcHeight, 0, 0, targetWidth, targetHeight);
             state.fotoBase64 = canvas.toDataURL('image/jpeg');
+            const remover = document.getElementById('cv-remover-foto');
+            if (remover) remover.hidden = false;
             const preview = document.getElementById('cv-photo-preview');
             preview.src = state.fotoBase64;
             preview.style.display = 'block';
@@ -2756,21 +2865,69 @@ function handlePhotoUpload(event) {
     reader.readAsDataURL(file);
 }
 
+const TEXTOS_CURRICULO_CRM = {
+    neutro: {
+        objetivo: 'Busco uma oportunidade para aplicar minhas habilidades, aprender e contribuir com os resultados da empresa.',
+        habilidades: 'Trabalho em equipe, Comunicação eficaz, Proatividade, Organização, Compromisso com resultados'
+    },
+    feminino: {
+        objetivo: 'Sou uma profissional proativa, dinâmica e comprometida, em busca de uma oportunidade para aplicar minhas habilidades, aprender e contribuir com os resultados da empresa.',
+        habilidades: 'Trabalho em equipe, Comunicação eficaz, Proativa, Organizada, Comprometida com resultados'
+    },
+    masculino: {
+        objetivo: 'Sou um profissional proativo, dinâmico e comprometido, em busca de uma oportunidade para aplicar minhas habilidades, aprender e contribuir com os resultados da empresa.',
+        habilidades: 'Trabalho em equipe, Comunicação eficaz, Proativo, Organizado, Comprometido com resultados'
+    }
+};
+
+function atualizarTextosGeneroCurriculoCRM() {
+    const genero = document.getElementById('cv-genero-texto')?.value || 'neutro';
+    const textos = TEXTOS_CURRICULO_CRM[genero] || TEXTOS_CURRICULO_CRM.neutro;
+    const legados = {
+        objetivo: 'Profissional proativo, dinâmico e engajado, em busca de uma oportunidade para aplicar minhas habilidades e contribuir para o crescimento da empresa.',
+        habilidades: 'Trabalho em equipe, Comunicação eficaz, Proatividade, Organização'
+    };
+    for (const campo of ['objetivo', 'habilidades']) {
+        const input = document.getElementById('cv-' + campo);
+        if (!input) continue;
+        const valor = input.value.trim();
+        const padrao = !valor || valor === legados[campo] || Object.values(TEXTOS_CURRICULO_CRM).some(t => t[campo] === valor);
+        // A troca de gênero adapta somente sugestões. Nunca substitui um texto personalizado.
+        if (padrao) input.value = textos[campo];
+    }
+}
+
+let consultaCEPCurriculoCRM = 0;
 async function buscarCEP() {
-    let cep = document.getElementById('cv-cep').value.replace(/\D/g, '');
+    const consulta = ++consultaCEPCurriculoCRM;
+    const cepInput = document.getElementById('cv-cep');
+    const cep = cepInput.value.replace(/\D/g, '');
+    const status = document.getElementById('cv-cep-status');
+    if (status) status.textContent = '';
     if (cep.length !== 8) return;
+    const ids = ['cv-logradouro', 'cv-bairro', 'cv-cidade'];
+    const anteriores = ids.map(id => document.getElementById(id).value);
+    if (status) status.textContent = 'Consultando CEP. Você também pode preencher o endereço manualmente.';
     try {
         const response = await fetch(`https://viacep.com.br/ws/${cep}/json/`);
+        if (!response.ok) throw new Error('Consulta de CEP indisponível.');
         const data = await response.json();
+        if (consulta !== consultaCEPCurriculoCRM || cepInput.value.replace(/\D/g, '') !== cep) return;
         if (!data.erro) {
-            document.getElementById('cv-logradouro').value = data.logradouro;
-            document.getElementById('cv-bairro').value = data.bairro;
-            document.getElementById('cv-cidade').value = `${data.localidade} - ${data.uf}`;
+            const valores = [data.logradouro, data.bairro, [data.localidade, data.uf].filter(Boolean).join(' - ')];
+            ids.forEach((id, i) => {
+                const campo = document.getElementById(id);
+                // Preserve correções digitadas enquanto a consulta estava em andamento.
+                if (campo.value === anteriores[i] && valores[i]) campo.value = valores[i];
+            });
+            if (status) status.textContent = 'Endereço consultado. Todos os campos podem ser corrigidos manualmente.';
         } else {
-            alert("CEP n\u00E3o encontrado.");
+            if (status) status.textContent = 'CEP não encontrado. Preencha o endereço manualmente.';
         }
     } catch (error) {
-        console.error("Erro ao buscar CEP", error);
+        if (consulta === consultaCEPCurriculoCRM && cepInput.value.replace(/\D/g, '') === cep && status) {
+            status.textContent = 'Não foi possível consultar o CEP. Preencha o endereço manualmente.';
+        }
     }
 }
 
@@ -2897,6 +3054,15 @@ function garantirLayoutPDFCurriculo() {
                 overflow: hidden;
                 border: 1px solid #d1d5db;
                 background: #f3f4f6;
+            }
+
+            #cv-pdf-layout.sem-foto .cvpdf-header {
+                grid-template-columns: 1fr;
+                gap: 0;
+            }
+
+            #cv-pdf-layout.sem-foto .cvpdf-photo-wrap {
+                display: none;
             }
 
             #cv-pdf-layout #pdf-photo {
@@ -3062,9 +3228,8 @@ async function gerarCurriculo() {
     const objetivo = document.getElementById('cv-objetivo').value;
     const habilidades = document.getElementById('cv-habilidades').value;
 
-    let endereco = `${logradouro}, ${numero}`;
-    if (bairro) endereco += ` - ${bairro}`;
-    if (cidade) endereco += ` - ${cidade}`;
+    const endereco = [[logradouro, numero].filter(v => v.trim()).join(', '), bairro, cidade]
+        .filter(v => v.trim()).join(' - ');
 
     const tels = [tel1, tel2, tel3].filter(t => t.trim() !== '');
     const cursosNodes = document.querySelectorAll('#cursos-container .dynamic-item');
@@ -3099,6 +3264,7 @@ async function gerarCurriculo() {
         pdfPhoto.src = state.fotoBase64;
         pdfPhoto.style.display = 'block';
     } else {
+        pdfPhoto.removeAttribute('src');
         pdfPhoto.style.display = 'none';
     }
 
@@ -3143,6 +3309,7 @@ async function gerarCurriculo() {
 
     const pdfLayout = document.getElementById('cv-pdf-layout');
     pdfLayout.className = `template-${templateSelecionado}`;
+    pdfLayout.classList.toggle('sem-foto', !state.fotoBase64);
     pdfLayout.style.display = 'block';
 
     try {
@@ -4473,7 +4640,10 @@ const carteirinhasCRMState = {
     timerAutoSave: null,
     timerBusca: null,
     ultimoSnapshot: '',
-    nomeAtual: ''
+    nomeAtual: '',
+    modo: 'busca',
+    versaoBusca: 0,
+    salvandoNovo: false
 };
 
 const CARTEIRINHAS_MESES = [
@@ -5005,6 +5175,9 @@ function garantirModalCarteirinhasCRM() {
             </div>
 
             <div class="cart-body">
+                <div class="cart-new-actions">
+                    <button type="button" id="carteirinhas-btn-novo" class="cart-primary" onclick="novoContribuinteCarteirinhasCRM()">+ Novo contribuinte</button>
+                </div>
                 <div class="cart-search-box">
                     <div>
                         <label for="carteirinhas-buscar-nome">Buscar morador</label>
@@ -5117,6 +5290,9 @@ async function abrirModalCarteirinhasCRM() {
     const modal = garantirModalCarteirinhasCRM();
 
     modal.classList.add('active');
+    if (carteirinhasCRMState.salvandoNovo) return;
+    carteirinhasCRMState.modo = 'busca';
+    const versao = ++carteirinhasCRMState.versaoBusca;
 
     carteirinhasCRMState.linhaAtual = null;
     carteirinhasCRMState.camposAtuais = [];
@@ -5149,7 +5325,7 @@ async function abrirModalCarteirinhasCRM() {
 
         preencherDatalistCarteirinhasCRM();
 
-        if (formulario) {
+        if (formulario && versao === carteirinhasCRMState.versaoBusca && carteirinhasCRMState.modo === 'busca') {
             formulario.innerHTML = `
                 <div class="cart-vazio">
                     Digite o nome acima. A busca também abre automaticamente
@@ -5159,13 +5335,15 @@ async function abrirModalCarteirinhasCRM() {
         }
 
         setTimeout(() => {
-            document.getElementById('carteirinhas-buscar-nome')?.focus();
+            if (versao === carteirinhasCRMState.versaoBusca && carteirinhasCRMState.modo === 'busca') {
+                document.getElementById('carteirinhas-buscar-nome')?.focus();
+            }
         }, 100);
 
     } catch (erro) {
         console.error('Erro ao carregar nomes de CARTEIRINHAS:', erro);
 
-        if (formulario) {
+        if (formulario && versao === carteirinhasCRMState.versaoBusca && carteirinhasCRMState.modo === 'busca') {
             formulario.innerHTML = `
                 <div class="cart-vazio" style="color:#b42318;">
                     Erro ao carregar moradores:<br>
@@ -5173,6 +5351,74 @@ async function abrirModalCarteirinhasCRM() {
                 </div>
             `;
         }
+    }
+}
+
+function novoContribuinteCarteirinhasCRM() {
+    if (carteirinhasCRMState.salvandoNovo) return;
+    clearTimeout(carteirinhasCRMState.timerAutoSave);
+    clearTimeout(carteirinhasCRMState.timerBusca);
+    carteirinhasCRMState.versaoBusca++;
+    carteirinhasCRMState.modo = 'novo';
+    carteirinhasCRMState.linhaAtual = null;
+    carteirinhasCRMState.camposAtuais = [];
+    document.getElementById('carteirinhas-formulario').innerHTML = `
+        <form id="carteirinhas-novo-form" class="cart-card" onsubmit="salvarNovoContribuinteCarteirinhasCRM(event)">
+            <h4>Novo contribuinte</h4>
+            <div class="cart-dados-grid">
+                <div class="full"><label for="carteirinhas-novo-nome">Nome completo</label><input id="carteirinhas-novo-nome" name="nome" required autocomplete="name" maxlength="200"></div>
+                <div><label for="carteirinhas-novo-cpf">CPF (opcional)</label><input id="carteirinhas-novo-cpf" name="cpf" inputmode="numeric" maxlength="14" oninput="this.value = formatarCPFCarteirinhasCRM(this.value)"></div>
+                <div class="full"><label for="carteirinhas-novo-endereco">Endereço</label><input id="carteirinhas-novo-endereco" name="endereco" required autocomplete="street-address" maxlength="300" placeholder="Rua, número, complemento e bairro"></div>
+            </div>
+            <p id="carteirinhas-novo-status" role="status" aria-live="polite">O cadastro será confirmado na planilha antes de liberar as mensalidades.</p>
+            <div class="cart-footer-actions">
+                <button type="submit" class="cart-primary" id="carteirinhas-btn-criar">Cadastrar contribuinte</button>
+                <button type="button" class="cart-secondary" onclick="limparBuscaCarteirinhasCRM()">Cancelar</button>
+            </div>
+        </form>`;
+    document.getElementById('carteirinhas-novo-nome').focus();
+}
+
+async function salvarNovoContribuinteCarteirinhasCRM(event) {
+    event?.preventDefault();
+    if (carteirinhasCRMState.salvandoNovo) return;
+    const form = document.getElementById('carteirinhas-novo-form');
+    if (!form || !form.reportValidity()) return;
+    const dados = {
+        nome: form.elements.nome.value.trim(),
+        cpf: form.elements.cpf.value.replace(/\D/g, ''),
+        endereco: form.elements.endereco.value.trim()
+    };
+    const status = document.getElementById('carteirinhas-novo-status');
+    if (!dados.nome || !dados.endereco) { status.textContent = 'Preencha o nome e o endereço.'; return; }
+    if (dados.cpf && dados.cpf.length !== 11) { status.textContent = 'Informe os 11 dígitos do CPF ou deixe o campo vazio.'; return; }
+    carteirinhasCRMState.salvandoNovo = true;
+    const controles = [...form.querySelectorAll('input, button')];
+    controles.forEach(el => { el.disabled = true; });
+    status.textContent = 'Confirmando o cadastro na planilha…';
+    try {
+        const resposta = await postParaGoogleSheets('criarMoradorCarteirinhas', dados);
+        if (!resposta?.success || !Number.isInteger(resposta.linha) || resposta.linha < 2 || !Array.isArray(resposta.dados)) {
+            throw new Error(resposta?.message || 'O cadastro não foi confirmado. Os campos foram mantidos.');
+        }
+        const nome = resposta.nome || dados.nome;
+        const registro = { success: true, encontrado: true, linha: resposta.linha, dados: resposta.dados };
+        await crmStore.setCache('buscarMoradorCarteirinhas', { nome }, registro);
+        carteirinhasCRMState.nomes = [...new Set([...carteirinhasCRMState.nomes, nome])].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+        await crmStore.setCache('buscarTodosNomesCarteirinhas', {}, { success: true, nomes: carteirinhasCRMState.nomes });
+        carteirinhasCRMState.linhaAtual = resposta.linha;
+        carteirinhasCRMState.camposAtuais = resposta.dados;
+        carteirinhasCRMState.nomeAtual = nome;
+        carteirinhasCRMState.modo = 'busca';
+        document.getElementById('carteirinhas-buscar-nome').value = nome;
+        preencherDatalistCarteirinhasCRM();
+        renderizarMoradorCarteirinhasCRM(resposta.dados);
+        atualizarIndicadorSalvamentoCarteirinhasCRM('salvo', '✓ Novo contribuinte confirmado na planilha.');
+    } catch (erro) {
+        status.textContent = 'Não foi possível concluir: ' + erro.message;
+    } finally {
+        carteirinhasCRMState.salvandoNovo = false;
+        controles.forEach(el => { el.disabled = false; });
     }
 }
 
@@ -5186,6 +5432,9 @@ function fecharModalCarteirinhasCRM() {
 }
 
 function limparBuscaCarteirinhasCRM() {
+    if (carteirinhasCRMState.salvandoNovo) return;
+    carteirinhasCRMState.modo = 'busca';
+    carteirinhasCRMState.versaoBusca++;
     const input = document.getElementById('carteirinhas-buscar-nome');
     const formulario = document.getElementById('carteirinhas-formulario');
 
@@ -5429,6 +5678,10 @@ function renderizarMoradorCarteirinhasCRM(campos) {
 }
 
 async function buscarMoradorCarteirinhasCRM(silencioso = false) {
+    if (carteirinhasCRMState.salvandoNovo) return;
+    clearTimeout(carteirinhasCRMState.timerAutoSave);
+    const versao = ++carteirinhasCRMState.versaoBusca;
+    carteirinhasCRMState.modo = 'busca';
     const input = document.getElementById('carteirinhas-buscar-nome');
     const formulario = document.getElementById('carteirinhas-formulario');
 
@@ -5452,6 +5705,8 @@ async function buscarMoradorCarteirinhasCRM(silencioso = false) {
                 _: String(Date.now())
             }
         );
+
+        if (versao !== carteirinhasCRMState.versaoBusca) return;
 
         if (resposta?.success === false) {
             throw new Error(resposta.error || 'Erro na busca.');
@@ -5491,6 +5746,8 @@ async function buscarMoradorCarteirinhasCRM(silencioso = false) {
 
     } catch (erro) {
         console.error('Erro ao buscar morador em CARTEIRINHAS:', erro);
+
+        if (versao !== carteirinhasCRMState.versaoBusca) return;
 
         if (formulario) {
             formulario.innerHTML =
@@ -7636,7 +7893,7 @@ function continuarCompraVendaAposConsultaCRM() {
     const uncached = new Set(['statusBackendCRM', 'statusFilaCRM', 'baseBuscaCRM', 'getNumero',
         'obterProximoNumeroContratoCompraVenda', 'obterProximoNumeroNotaCompraVenda',
         'confirmarGravacaoDocumentoCRM', 'confirmarLoteCartoesEntrega', 'atualizarTelefonesWhatsapp']);
-    const critical = new Set(['salvarDeclaracao', 'salvarCompraVenda',
+    const critical = new Set(['salvarDeclaracao', 'salvarCompraVenda', 'criarMoradorCarteirinhas',
         'incrementarNumeroContratoCompraVenda', 'incrementarNumeroNotaCompraVenda', 'reservarNumeroNotaCompraVenda']);
     const review = op => ['blocked', 'review'].includes(op.state);
     const normalizedKey = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase();
@@ -7844,7 +8101,7 @@ function continuarCompraVendaAposConsultaCRM() {
             let job;
             await this.serialize(async () => {
                 await this.reload();
-                const reusable = !action.startsWith('incrementar');
+                const reusable = !action.startsWith('incrementar') && action !== 'criarMoradorCarteirinhas';
                 job = [...this.documents].reverse().find(item => item.action === action && JSON.stringify(item.data) === JSON.stringify(data) && (reusable || item.state !== 'applied'));
                 if (job) {
                     job = { ...job, context: context || job.context };
@@ -7864,6 +8121,9 @@ function continuarCompraVendaAposConsultaCRM() {
             if (job.state === 'applied' && job.result) return { ...job.result, operacaoId: job.id };
             try {
                 const backend = await this.options.network('statusBackendCRM', {}, undefined, 15000);
+                if (action === 'criarMoradorCarteirinhas' && backend?.cadastroCarteirinhasVersao !== 1) {
+                    throw new Error('Atualize a implantação do Code.gs para habilitar o cadastro de contribuintes. O formulário foi preservado.');
+                }
                 if (backend?.documentosIndependentesVersao !== 1) throw new Error('Publique a nova versão do Code.gs para ativar a impressão independente. O preenchimento foi mantido neste navegador.');
                 const operation = { id: job.id, action: job.action, data: job.data, targets: job.targets || [], at: job.at };
                 const body = new URLSearchParams({ acao: 'executarDocumentoCRM', dados: JSON.stringify({ protocolo: 1, operacoes: [operation] }) });
