@@ -100,6 +100,7 @@
             <div class="dc-top">
                 <input id="documentos-cartorio-busca" type="search" placeholder="Buscar documento por nome, número ou telefone" aria-label="Buscar documento por nome, número ou telefone">
                 <button type="button" onclick="carregarDocumentosCartorioCRM(true)">Atualizar documentos</button>
+                <button type="button" id="documentos-cartorio-historico-botao" onclick="alternarHistoricoDocumentosCartorioCRM()" aria-expanded="false">Histórico de documentos</button>
             </div>
             <p id="documentos-cartorio-status" role="status">Selecione um documento para acompanhar o cartório e a entrega.</p>
             <div class="dc-grid">
@@ -112,6 +113,16 @@
                     <div id="documentos-para-entregar" class="dc-list"></div>
                 </div>
             </div>
+            <section id="documentos-cartorio-historico" class="panel" hidden aria-label="Histórico de documentos entregues">
+                <h3>Documentos entregues</h3>
+                <div class="dc-top">
+                    <input id="documentos-cartorio-historico-busca" type="search" aria-label="Buscar no histórico" placeholder="Nome, número, telefone ou quem retirou">
+                    <button type="button" onclick="carregarHistoricoDocumentosCartorioCRM()">Buscar no histórico</button>
+                </div>
+                <p id="documentos-cartorio-historico-status" role="status"></p>
+                <div id="documentos-cartorio-historico-lista"></div>
+                <button type="button" id="documentos-cartorio-historico-mais" onclick="carregarHistoricoDocumentosCartorioCRM(true)" hidden>Mostrar mais</button>
+            </section>
             <details><summary>Arte para avisar que o documento está pronto</summary>
                 <img id="documentos-cartorio-arte" alt="Seu documento está pronto. Segunda a sexta, das 09h às 12h e das 13h às 17h. Almoço das 12h às 13h." width="200" height="200" loading="lazy">
                 <button type="button" id="documentos-cartorio-copiar-arte" onclick="copiarArteDocumentoCartorioCRM()">Copiar imagem</button>
@@ -434,6 +445,6 @@
         </div>
     </div>
 
-    <script src="script.js?v=20261229-envio-cartorio-9"></script>
+    <script src="script.js?v=20261229-controle-documentos-completo-10"></script>
 </body>
 </html>
