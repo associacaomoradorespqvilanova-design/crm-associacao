@@ -10188,3 +10188,361 @@ function renderizarHistoricoDocumentosCartorioCRM() {
         </div></article>`).join('') : '<div class="dc-vazio">Nenhum documento entregue encontrado para esta busca.</div>';
     document.getElementById('documentos-cartorio-historico-mais').hidden = s.proximo === null;
 }
+
+;
+/* INICIO LEITOR DE DESTINATARIOS INTEGRADO — 20261229-2
+ * Todo o código anterior foi preservado byte a byte.
+ * Este bloco prepara somente os campos do leitor; o envio segue os controles do CRM.
+ */
+(function () {
+    if (document.getElementById('crm-leitor-destinatario-style')) return;
+    const style = document.createElement('style');
+    style.id = 'crm-leitor-destinatario-style';
+    style.textContent = `#dest-reader{border:1px solid #b8d8bd;background:#fff;border-radius:12px;margin:14px 0;padding:14px;color:#243d2c;font:16px/1.45 system-ui,sans-serif}#dest-reader[hidden]{display:none!important}#dest-reader p{font-size:14px;line-height:1.5;margin:10px 0;color:#40594a}.dest-head{display:flex;justify-content:space-between;align-items:center;gap:10px}.dest-head strong{font-size:16px}.dest-head span{font-size:12px;background:#e8f5eb;color:#25613b;padding:4px 9px;border-radius:10px}.dest-toolbar{display:flex;align-items:end;flex-wrap:wrap;gap:8px;margin:12px 0}.dest-toolbar label{font-size:14px;flex-basis:100%;font-weight:650}.dest-toolbar select{flex:1;min-width:180px}#dest-reader select,#dest-reader button{font:600 14px/1.3 system-ui,sans-serif;min-height:44px;border-radius:8px;border:1px solid #bad1c0;background:#f3f8f4;color:#25442f;padding:10px 12px;cursor:pointer}#dest-reader button:disabled,#dest-reader select:disabled{opacity:.5;cursor:wait}#dest-reader .dest-primary{background:#387640;color:#fff;border-color:#387640}#dest-reader :focus-visible{outline:3px solid #328457;outline-offset:3px}.dest-canvas-wrap{display:flex;justify-content:center;align-items:center;background:#17231b;border-radius:10px;overflow:hidden;padding:6px}#dest-photo{display:block;max-width:100%;height:auto;max-height:none;touch-action:none;cursor:crosshair}.dest-candidate{display:flex;width:100%;align-items:flex-start;flex-direction:column;gap:5px;text-align:left;margin:8px 0;overflow-wrap:anywhere}.dest-candidate span{font-weight:400}#dest-reader .dest-note{font-size:13px;color:#607465;margin-bottom:0}@media(max-width:600px){#dest-reader{padding:10px}.dest-head{align-items:flex-start;flex-direction:column}.dest-toolbar button{flex:1}.dest-toolbar label{flex-basis:100%}}
+.dest-enhance-label{display:flex;align-items:center;gap:8px;font-size:14px;margin:10px 0}.dest-enhance-label input{width:18px;height:18px;accent-color:#387640}
+`;
+    document.head.appendChild(style);
+})();
+/* Leitor de destinatários. Processamento local com Tesseract.js (Apache-2.0).
+ * A seleção e a conferência antecedem o preenchimento; nenhuma gravação é feita aqui.
+ */
+(function (root, factory) {
+    const api = factory();
+    if (typeof module === 'object' && module.exports) module.exports = api;
+    if (root && root.document) { root.CRMLeitorDestinatario = api; api.integratedVersion = '20261229-2'; api.install(root); }
+})(typeof window !== 'undefined' ? window : null, function () {
+    'use strict';
+    const clean = value => String(value || '').replace(/[|\[\]{}“”"<>]/g, ' ').replace(/[^A-Za-zÀ-ÖØ-öø-ÿ0-9ºª°.,:/’'\-\s]/g, ' ').replace(/\s+/g, ' ').trim().toUpperCase();
+    const fold = value => clean(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    const heading = /\b(?:DESTINATARIO|REMETENTE|ENDERECO DE ENTREGA|ENDERECO DO DESTINATARIO|NOME DO DESTINATARIO|TRANSPORTADORA|PROTOCOLO|RASTREAMENTO|RASTREIO|ASSINATURA|RECEBEDOR|ENTREGADOR|DOCUMENTO|TENTATIVA|VISITA|DEVOLUCAO|ENCOMENDA|CONTEUDO|FRAGIL|ATENCAO|CUIDADO|NUBANK|ITAU|CORREIOS|COURIER|SORTER|PACOTE|SHOPEE|MERCADO LIVRE|NAO DOBRE|NAO RECEBA|AVISO|CEP|CPF|CNPJ|TELEFONE|FONE|CELULAR|DATA|OBJETO|PTC|SDU)\b/;
+    const location = /^(?:VILA|VIL|VL|BAIRRO|JARDIM|JD|PARQUE|PQ|PQE|PQUE|PRQ|DUQUE DE CAXIAS|DQ DE CAXIAS|RIO DE JANEIRO|SAO PAULO)\b|\s[-–]\s*(?:RJ|SP|MG|ES|BA|DF|PR|SC|RS|PE)\b/;
+    function normalizeName(text) {
+        return clean(text).replace(/^[\s:.,;\-]+/, '').replace(/^(?:DESTINAT[AÁ]RIO|NOME(?:\s+DO\s+DESTINAT[AÁ]RIO)?)\s*[:.\-]?\s*/, '').replace(/[.,:;\-\s]+$/, '').trim();
+    }
+    function isName(text) {
+        const name = fold(normalizeName(text)), words = name.split(/\s+/);
+        if (words.length < 2 || words.length > 9 || name.length < 6 || name.length > 95 || /\d/.test(name) || heading.test(name) || location.test(name)) return false;
+        if (/\b(?:INSUFICIENTE|DESCONHECIDO|RECUSADO|FALECIDO|AUSENTE|INEXISTENTE|MUDOU|VIOLACAO|COMUNIQUE|IMEDIATAMENTE|EMBALAGEM|TEMPERATURAS|AGENCIA|EMPRESA|ASSOCIACAO)\b/.test(name)) return false;
+        if (!words.every(word => /^[A-Z][A-Z'’\-]*\.?$/.test(word))) return false;
+        if (words.some(word => word.length > 1 && !/[AEIOUY]/.test(word))) return false;
+        return words.filter(word => word.replace(/[^A-Z]/g, '').length > 1 && !['DA','DE','DO','DAS','DOS','E'].includes(word)).length >= 2;
+    }
+    function streetIndex(text) {
+        const value = fold(text);
+        const match = /(?:^|\s)(?:RUA\b|R\.?(?=\s+[A-Z0-9])|RS(?=\s+[A-Z])|AVENIDA\b|AV\.?(?=\s)|TRAVESSA\b|TRAV\.?(?=\s)|TV\.?(?=\s)|ALAMEDA\b|ESTRADA\b|EST\.?(?=\s)|RODOVIA\b|ROD\.?(?=\s)|BECO\b|PRACA\b|PC\.?(?=\s)|LARGO\b|VIELA\b|SERVIDAO\b)/.exec(value);
+        return match ? match.index + (match[0][0] === ' ' ? 1 : 0) : -1;
+    }
+    function normalizeAddress(text) {
+        let value = clean(text).replace(/^(?:ENDERE[CÇ]O(?:\s+(?:DE ENTREGA|DO DESTINAT[AÁ]RIO))?|LOGRADOURO)\s*[:.\-]?\s*/, '');
+        const index = streetIndex(value); if (index < 0) return '';
+        value = value.slice(index).replace(/^RS\s/, 'RUA S ').replace(/^R\.?\s/, 'RUA ').replace(/^AV\.?\s/, 'AVENIDA ').replace(/^(?:TRAV|TV)\.?\s/, 'TRAVESSA ');
+        value = value.split(/\s+CEP\b|\s+CPF\b|\s+CNPJ\b|\s+PROTOCOLO\b|\s+RASTREIO\b|\s+TELEFONE\b/)[0];
+        value = value.replace(/\s+-\s+(?:BAIRRO|VILA|VIL|VL|JARDIM|PARQUE|PQE|PQUE)\b.*$/, '').replace(/[.,:;\-\s]+$/, '').replace(/\s*,\s*/g, ', ').trim();
+        return value;
+    }
+    function isAddress(text) {
+        const value = fold(normalizeAddress(text));
+        if (!value || value.length > 140 || heading.test(value) || /\b(?:DESCONHECIDO|RECUSADO|AUSENTE|MUDOU)\b/.test(value)) return false;
+        // O número deve ser de imóvel; CEPs e códigos de rastreio não contam.
+        const body = value.replace(/^(?:RUA|AVENIDA|TRAVESSA|ALAMEDA|ESTRADA|EST\.?|RODOVIA|ROD\.?|BECO|PRACA|PC\.?|LARGO|VIELA|SERVIDAO)\s+/, '');
+        if(/\d{5}\s*[-.]\s*\d{3}/.test(body))return false;
+        const numbers=[...body.matchAll(/(?:^|[\s,])(?:N[º°O]?\.?\s*)?(?:\d{1,5}[A-Z]?|S\s*\/\s*N)(?=$|[\s,])/g)];
+        if(!numbers.length)return false;
+        const house=numbers[numbers.length-1],before=body.slice(0,house.index).replace(/[,\s]+$/,''),after=body.slice(house.index+house[0].length).replace(/^[,\s]+/,'');
+        return /[A-Z0-9]/.test(before) && (!after || /^(?:AP|APT|APTO|CASA|BLOCO|BL|FUNDOS|LOTE|LT|QUADRA|QD)\b/.test(after));
+    }
+    function getLines(data) {
+        if (typeof data === 'string') return data.split(/\r?\n/).map((text, index) => ({ text: clean(text), order:index, confidence:100, bbox:null })).filter(line => line.text);
+        const lines = [];
+        for (const block of data?.blocks || []) for (const paragraph of block.paragraphs || []) for (const line of paragraph.lines || []) {
+            const text = clean(line.text); if (text) lines.push({ text, confidence:Number(line.confidence ?? 70), bbox:line.bbox || null, order:lines.length });
+        }
+        if (!lines.length) return getLines(data?.text || '');
+        return lines.sort((a,b) => a.bbox.y0 - b.bbox.y0 || a.bbox.x0 - b.bbox.x0).map((line,index) => ({ ...line, order:index }));
+    }
+    function mergeLineParts(lines) {
+        const result = [];
+        for (const line of lines) {
+            const prev = result[result.length - 1];
+            if (prev?.bbox && line.bbox) {
+                const ah = prev.bbox.y1 - prev.bbox.y0, bh = line.bbox.y1 - line.bbox.y0;
+                const overlapY = Math.min(prev.bbox.y1,line.bbox.y1)-Math.max(prev.bbox.y0,line.bbox.y0);
+                const gap = line.bbox.x0-prev.bbox.x1;
+                if (overlapY > Math.min(ah,bh)*0.6 && gap >= 0 && gap < Math.max(ah,bh)*2.8) {
+                    prev.text += ' ' + line.text; prev.confidence=Math.min(prev.confidence,line.confidence);
+                    prev.bbox={x0:Math.min(prev.bbox.x0,line.bbox.x0),y0:Math.min(prev.bbox.y0,line.bbox.y0),x1:Math.max(prev.bbox.x1,line.bbox.x1),y1:Math.max(prev.bbox.y1,line.bbox.y1)};
+                    continue;
+                }
+            }
+            result.push({...line});
+        }
+        return result.map((line,index) => ({...line,order:index}));
+    }
+    function extract(data) {
+        const lines = mergeLineParts(getLines(data)), candidates = [];
+        for (let i=0;i<lines.length;i++) {
+            const street = lines[i]; if (streetIndex(street.text)<0) continue;
+            let address = normalizeAddress(street.text);
+            if (!isAddress(address) && lines[i+1] && /^\d{1,5}[A-Z]?(?:\s|$)|^S\s*\/\s*N$/.test(lines[i+1].text)) address=normalizeAddress(address+' '+lines[i+1].text);
+            if (!isAddress(address)) continue;
+            let best = null;
+            // Só pares vinculados: um nome próximo ANTES da rua, nunca a primeira linha solta.
+            for (let j=i-1;j>=Math.max(0,i-14);j--) {
+                const nameLine = lines[j], name=normalizeName(nameLine.text);
+                if (!isName(name) || nameLine.confidence < 55 || street.confidence < 45) continue;
+                const between = lines.slice(j+1,i).map(line=>fold(line.text));
+                if (between.some(text=>/\b(?:REMETENTE|DEVOLUCAO|ASSINATURA|STATUS VISITA|NOME DO RECEBEDOR)\b/.test(text))) continue;
+                let score = 110 - (i-j)*5;
+                const ownLabel=/^(?:NOME|DESTINATARIO)\b/.test(fold(nameLine.text));
+                const context=lines.slice(Math.max(0,j-2),j+1).map(line=>fold(line.text));
+                if(context.some(text=>/\bREMETENTE\b/.test(text))) continue;
+                if(ownLabel || context.some(text=>/\bDESTINATARIO\b/.test(text))) score+=35;
+                if (street.bbox && nameLine.bbox) {
+                    const height=Math.max(street.bbox.y1-street.bbox.y0,nameLine.bbox.y1-nameLine.bbox.y0,1);
+                    const dy=street.bbox.y0-nameLine.bbox.y1;
+                    const dx=Math.abs(street.bbox.x0-nameLine.bbox.x0);
+                    if(dy < -height*.35 || dy > height*14 || dx > height*16) continue;
+                    score-=Math.max(0,dy/height)*2+dx/height;
+                    if(dx < height*2) score+=20;
+                }
+                if(nameLine.confidence<45 || street.confidence<40) score-=30;
+                const candidate={nome:name,endereco:address,score,confidence:Math.min(nameLine.confidence,street.confidence),nameBox:nameLine.bbox,addressBox:street.bbox};
+                if(!best || candidate.score>best.score) best=candidate;
+            }
+            if(best && best.score>=45) candidates.push(best);
+        }
+        const unique=new Map();
+        for(const candidate of candidates) {
+            const key=fold(candidate.nome)+'|'+fold(candidate.endereco);
+            if(!unique.has(key) || unique.get(key).score<candidate.score) unique.set(key,candidate);
+        }
+        const sorted=[...unique.values()].sort((a,b)=>b.score-a.score);
+        const selected=sorted.length===1 ? sorted[0] : null;
+        return {nome:selected?.nome||'',endereco:selected?.endereco||'',candidates:sorted,ambiguous:sorted.length>1,linhas:lines.map(line=>line.text)};
+    }
+
+    function enhancePixels(pixels,width,height,adaptive=false) {
+        const total=width*height;
+        if(adaptive) {
+            const gray=new Uint8Array(total),integral=new Uint32Array((width+1)*(height+1));
+            for(let y=0;y<height;y++){let row=0;for(let x=0;x<width;x++){const i=y*width+x,k=i*4;gray[i]=Math.round(.299*pixels[k]+.587*pixels[k+1]+.114*pixels[k+2]);row+=gray[i];integral[(y+1)*(width+1)+x+1]=integral[y*(width+1)+x+1]+row;}}
+            const radius=32;
+            for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+                const x0=Math.max(0,x-radius),x1=Math.min(width,x+radius+1),y0=Math.max(0,y-radius),y1=Math.min(height,y+radius+1);
+                const mean=(integral[y1*(width+1)+x1]-integral[y0*(width+1)+x1]-integral[y1*(width+1)+x0]+integral[y0*(width+1)+x0])/((x1-x0)*(y1-y0));
+                const k=(y*width+x)*4,c=Math.max(0,Math.min(255,(gray[y*width+x]-mean)*5+240));pixels[k]=pixels[k+1]=pixels[k+2]=c;pixels[k+3]=255;
+            }
+            return;
+        }
+        const hist=new Uint32Array(256);
+        for(let i=0;i<pixels.length;i+=4){const c=Math.max(pixels[i],pixels[i+1],pixels[i+2]);hist[c]++;pixels[i]=pixels[i+1]=pixels[i+2]=c;pixels[i+3]=255;}
+        let low=0,high=255,sum=0;
+        for(let i=0;i<256;i++){sum+=hist[i];if(sum>=total*.008){low=i;break;}}
+        sum=0;for(let i=255;i>=0;i--){sum+=hist[i];if(sum>=total*.008){high=i;break;}}
+        const span=Math.max(40,high-low);
+        for(let i=0;i<pixels.length;i+=4){const c=Math.max(0,Math.min(255,(pixels[i]-low)*255/span));pixels[i]=pixels[i+1]=pixels[i+2]=c;}
+    }
+
+    function install(win) {
+        const doc=win.document, $=id=>doc.getElementById(id);
+        let photo=null, selection=null, drag=null, busy=false, target='pair', generation=0, stage=null, preview=null, drawCanvas=null;
+        const LIMIT=4000000;
+        const status=(text,progress)=> { if(typeof win.atualizarStatusScannerCartoes==='function') win.atualizarStatusScannerCartoes(text,progress); };
+        function setBusy(value) {
+            busy=value;
+            if(typeof cartoesScannerProcessando!=='undefined') cartoesScannerProcessando=value;
+            $('dest-reader')?.querySelectorAll('button,select,input').forEach(button=>button.disabled=value);
+            const capture=$('cartoes-btn-capturar'); if(capture)capture.disabled=value || !(typeof cartoesScannerStream!=='undefined' && cartoesScannerStream);
+            $('cartoes-ocr-review')?.querySelectorAll('button,input').forEach(button=>button.disabled=value);
+            doc.querySelectorAll('#cartoes-digitalizado-area input[type=file]').forEach(input=>input.disabled=value);
+        }
+        function makeCanvas(width,height) {const canvas=doc.createElement('canvas');canvas.width=width;canvas.height=height;return canvas;}
+        function copySource(source,cropCamera=false) {
+            const sw=source.videoWidth||source.naturalWidth||source.width,sh=source.videoHeight||source.naturalHeight||source.height;
+            if(!sw||!sh)throw Error('A imagem ainda não está pronta.');
+            let x=0,y=0,w=sw,h=sh;
+            if(cropCamera) {
+                // A moldura é medida depois de object-fit:cover: o recorte corresponde ao que a pessoa vê.
+                const rect=source.getBoundingClientRect(),scale=Math.max(rect.width/sw,rect.height/sh);
+                if(scale>0) {x=((sw*scale-rect.width)/2+rect.width*.08)/scale;y=((sh*scale-rect.height)/2+rect.height*.18)/scale;w=rect.width*.84/scale;h=rect.height*.64/scale;}
+            }
+            const scale=Math.min(1,2400/Math.max(w,h),Math.sqrt(LIMIT/(w*h)));
+            const canvas=makeCanvas(Math.max(1,Math.round(w*scale)),Math.max(1,Math.round(h*scale)));
+            canvas.getContext('2d').drawImage(source,x,y,w,h,0,0,canvas.width,canvas.height);return canvas;
+        }
+        function point(event) {const rect=preview.getBoundingClientRect();return {x:Math.max(0,Math.min(1,(event.clientX-rect.left)/rect.width)),y:Math.max(0,Math.min(1,(event.clientY-rect.top)/rect.height))};}
+        function render() {
+            if(!photo || !preview)return;
+            const scale=Math.min(1,900/photo.width,650/photo.height);
+            preview.width=Math.round(photo.width*scale);preview.height=Math.round(photo.height*scale);
+            const ctx=preview.getContext('2d');ctx.drawImage(photo,0,0,preview.width,preview.height);
+            if(selection) {
+                const x=selection.x*preview.width,y=selection.y*preview.height,w=selection.w*preview.width,h=selection.h*preview.height;
+                ctx.fillStyle='rgba(0,0,0,.48)';ctx.beginPath();ctx.rect(0,0,preview.width,preview.height);ctx.rect(x,y,w,h);ctx.fill('evenodd');
+                ctx.strokeStyle='#7dffb0';ctx.lineWidth=3;ctx.strokeRect(x,y,w,h);
+            }
+            $('dest-read-area').textContent=target==='name'?'Ler somente o nome':target==='address'?'Ler somente rua e número':selection?'Ler área selecionada':'Ler foto inteira';
+        }
+        function mount() {
+            const area=$('cartoes-digitalizado-area'); if(!area)return;
+            if($('dest-reader'))return;
+            const editor=doc.createElement('section');editor.id='dest-reader';editor.hidden=true;
+            editor.innerHTML=`<div class="dest-head"><strong>Selecione os dados do destinatário</strong><span>Leitura local</span></div>
+                <p>Arraste sobre a foto para marcar a área. Inclua o nome, a rua e o número. Evite códigos e outras etiquetas.</p>
+                <div class="dest-toolbar"><label for="dest-target">O que ler</label><select id="dest-target" aria-label="O que ler"><option value="pair">Nome + rua e número</option><option value="name">Somente nome</option><option value="address">Somente rua e número</option></select><button type="button" id="dest-rotate-left" aria-label="Girar foto 90 graus para a esquerda">Girar à esquerda</button><button type="button" id="dest-rotate-right" aria-label="Girar foto 90 graus para a direita">Girar à direita</button></div>
+                <label class="dest-enhance-label"><input type="checkbox" id="dest-enhance"> Reforçar contraste de etiqueta colorida</label>
+                <div class="dest-canvas-wrap"><canvas id="dest-photo" tabindex="0" aria-label="Foto do cartão. Use o mouse ou o dedo para selecionar a área do destinatário."></canvas></div>
+                <p id="dest-selection-help">Sem seleção: leitura da foto inteira. Você pode girar a imagem antes de ler.</p>
+                <div class="dest-toolbar"><button type="button" id="dest-read-area" class="dest-primary">Ler foto inteira</button><button type="button" id="dest-reset-area">Limpar seleção</button><button type="button" id="dest-reset-photo">Remover foto</button></div>
+                <div id="dest-candidates" aria-live="polite"></div>
+                <p class="dest-note">Os campos só recebem pares identificados. Se houver dois destinatários, escolha o correto. Confira antes de usar os dados.</p>`;
+            const review=$('cartoes-ocr-review');area.insertBefore(editor,review || null);
+            preview=$('dest-photo');stage=editor;
+            const headingEl=area.querySelector('.cartoes-v3-scanner-head strong');if(headingEl)headingEl.textContent='Leitor atualizado · Nome e endereço';
+            $('dest-target').addEventListener('change',()=>{target=$('dest-target').value;selection=null;$('dest-enhance').checked=target==='name';render();});
+            $('dest-rotate-left').addEventListener('click',()=>rotate(-90));$('dest-rotate-right').addEventListener('click',()=>rotate(90));
+            $('dest-read-area').addEventListener('click',()=>recognize(false));
+            $('dest-reset-area').addEventListener('click',()=>{selection=null;render();$('dest-selection-help').textContent='Sem seleção: leitura da foto inteira.';});
+            $('dest-reset-photo').addEventListener('click',()=>reset());
+            preview.addEventListener('pointerdown',event=>{if(busy)return;event.preventDefault();drag=point(event);preview.setPointerCapture(event.pointerId);selection={x:drag.x,y:drag.y,w:0,h:0};render();});
+            preview.addEventListener('pointermove',event=>{if(!drag||busy)return;const p=point(event);selection={x:Math.min(drag.x,p.x),y:Math.min(drag.y,p.y),w:Math.abs(p.x-drag.x),h:Math.abs(p.y-drag.y)};render();});
+            const finish=event=>{if(!drag)return;drag=null;if(selection.w*photo.width<12 || selection.h*photo.height<12)selection=null;render();$('dest-selection-help').textContent=selection?'Área marcada. Clique em “'+$('dest-read-area').textContent+'”.':'Seleção pequena demais. Arraste para marcar a área.';};
+            preview.addEventListener('pointerup',finish);preview.addEventListener('pointercancel',()=>{drag=null;selection=null;render();});
+            preview.addEventListener('keydown',event=>{if(event.key==='Escape'&&!busy){selection=null;render();}});
+        }
+        function rotate(angle) {
+            if(busy||!photo)return;
+            const canvas=makeCanvas(photo.height,photo.width),ctx=canvas.getContext('2d');
+            ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(angle*Math.PI/180);ctx.drawImage(photo,-photo.width/2,-photo.height/2);photo=canvas;selection=null;render();
+        }
+        function reset() {
+            ++generation;photo=null;selection=null;drag=null;
+            if(stage)stage.hidden=true;if(preview){preview.width=1;preview.height=1;}
+            if($('dest-candidates'))$('dest-candidates').replaceChildren();
+            if(!busy)clearReview();
+        }
+        function clearReview() {
+            for(const id of ['cartoes-ocr-nome','cartoes-ocr-endereco'])if($(id))$(id).value='';
+            if($('cartoes-ocr-review'))$('cartoes-ocr-review').style.display='none';
+            if($('cartoes-ocr-texto-bruto'))$('cartoes-ocr-texto-bruto').textContent='';
+        }
+        function prepared(region,angle=0) {
+            let source=photo;
+            if(region){source=makeCanvas(Math.max(1,Math.round(region.w*photo.width)),Math.max(1,Math.round(region.h*photo.height)));source.getContext('2d').drawImage(photo,region.x*photo.width,region.y*photo.height,region.w*photo.width,region.h*photo.height,0,0,source.width,source.height);}
+            const scale=Math.min(3,2000/Math.max(source.width,source.height),Math.sqrt(LIMIT/(source.width*source.height)));
+            const w=Math.max(1,Math.round(source.width*scale)),h=Math.max(1,Math.round(source.height*scale));
+            const canvas=makeCanvas(angle%180?h:w,angle%180?w:h),ctx=canvas.getContext('2d',{willReadFrequently:true});
+            ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(angle*Math.PI/180);ctx.drawImage(source,-w/2,-h/2,w,h);ctx.resetTransform();
+            const pixels=ctx.getImageData(0,0,canvas.width,canvas.height);
+            enhancePixels(pixels.data,canvas.width,canvas.height,$('dest-enhance').checked);
+            ctx.putImageData(pixels,0,0);return canvas;
+        }
+        function showResult(result,raw) {
+            const node=$('dest-candidates');node?.replaceChildren();
+            if($('cartoes-ocr-texto-bruto'))$('cartoes-ocr-texto-bruto').textContent=raw||'(nenhum texto reconhecido)';
+            if($('cartoes-ocr-review'))$('cartoes-ocr-review').style.display='block';
+            if(result.nome&&result.endereco) {
+                $('cartoes-ocr-nome').value=result.nome;$('cartoes-ocr-endereco').value=result.endereco;
+                status('Nome e rua encontrados. Confira as letras e o número antes de usar os dados.',100);
+            } else if(result.ambiguous) {
+                $('cartoes-ocr-nome').value='';$('cartoes-ocr-endereco').value='';
+                const p=doc.createElement('p');p.textContent='Encontrei mais de um par de nome e endereço. Escolha o destinatário correto:';node?.appendChild(p);
+                for(const candidate of result.candidates){const button=doc.createElement('button');button.type='button';button.className='dest-candidate';const strong=doc.createElement('strong'),span=doc.createElement('span');strong.textContent=candidate.nome;span.textContent=candidate.endereco;button.append(strong,span);button.addEventListener('click',()=>{showResult(candidate,raw);});node?.appendChild(button);}
+                status('Há mais de um destinatário. Escolha uma opção ou selecione uma única etiqueta na foto.',100);
+            } else {
+                $('cartoes-ocr-nome').value='';$('cartoes-ocr-endereco').value='';
+                status('Não encontrei um par claro de nome e rua com número. Selecione a área correta ou leia nome e endereço separadamente.',100);
+            }
+        }
+        async function recognize(autoRotate) {
+            if(!photo||busy)return;
+            const id=++generation,selected=selection?{...selection}:null,selectedTarget=target;
+            const savedName=$('cartoes-ocr-nome')?.value||'',savedAddress=$('cartoes-ocr-endereco')?.value||'';
+            setBusy(true);
+            if(selectedTarget==='pair')clearReview();
+            try {
+                const worker=await win.obterWorkerCartoesOCR();
+                const results=[],allCandidates=new Map();let raw='',foundAngle=0;
+                const angles=autoRotate&&selectedTarget==='pair'?[0,270,90,180]:[0];
+                for(const angle of angles){
+                    if(id!==generation)return;
+                    status(angle?`Conferindo foto girada em ${angle}°…`:'Lendo a área do destinatário…',10);
+                    drawCanvas=prepared(selected,angle);
+                    const modes=selectedTarget==='pair'?(selected?['6','11']:['11','3']):['7','6'];
+                    for(const mode of modes){
+                        await worker.setParameters({tessedit_pageseg_mode:mode,preserve_interword_spaces:'1',user_defined_dpi:'300'});
+                        const {data}=await worker.recognize(drawCanvas,{rotateAuto:true},{text:true,blocks:true});
+                        if(id!==generation)return;
+                        if(selectedTarget!=='pair') {
+                            const text=String(data.text||'').trim();
+                            const normalize=selectedTarget==='name'?normalizeName:normalizeAddress;
+                            const valid=selectedTarget==='name'?isName:isAddress;
+                            const values=[...new Set(getLines(data).map(line=>normalize(line.text)).filter(value=>valid(value)))];
+                            const whole=normalize(text);
+                            if(!values.length&&valid(whole))values.push(whole);
+                            const value=values.length===1?values[0]:'';
+                            raw=text;
+                            if(value){
+                                $('cartoes-ocr-nome').value=selectedTarget==='name'?value:savedName;
+                                $('cartoes-ocr-endereco').value=selectedTarget==='address'?value:savedAddress;
+                                $('cartoes-ocr-review').style.display='block';$('cartoes-ocr-texto-bruto').textContent=text;
+                                status(selectedTarget==='name'?'Nome lido. Confira e complete a rua se necessário.':'Rua e número lidos. Confira e complete o nome se necessário.',100);return;
+                            }
+                            continue;
+                        }
+                        const result=extract(data);results.push({result,raw:data.text||'',angle});
+                        for(const candidate of result.candidates){const key=fold(candidate.nome)+'|'+fold(candidate.endereco);if(!allCandidates.has(key)||allCandidates.get(key).score<candidate.score)allCandidates.set(key,candidate);}
+                        if(result.candidates.length){raw=data.text||'';foundAngle=angle;}
+                        // Duas segmentações na mesma orientação detectam nomes alternativos antes de preencher.
+                    }
+                    if(allCandidates.size)break;
+                }
+                if(selectedTarget!=='pair') {
+                    $('cartoes-ocr-nome').value=savedName;$('cartoes-ocr-endereco').value=savedAddress;
+                    $('cartoes-ocr-review').style.display='block';$('cartoes-ocr-texto-bruto').textContent=raw;
+                    status('A seleção não ficou clara. Aproxime a foto e marque somente o campo escolhido.',100);return;
+                }
+                const candidates=[...allCandidates.values()].sort((a,b)=>b.score-a.score);
+                // Não esconder leituras divergentes do mesmo endereço: a pessoa precisa conferir.
+                const result=candidates.length===1?{...candidates[0],candidates,ambiguous:false}:{nome:'',endereco:'',candidates,ambiguous:candidates.length>1};
+                if(!raw)raw=results.sort((a,b)=>b.result.linhas.length-a.result.linhas.length)[0]?.raw||'';
+                if(foundAngle){rotateUnlocked(foundAngle);}
+                showResult(result,raw);
+            } catch(error){if(id===generation){status('Não foi possível ler a foto: '+(error.message||error),0);}}
+            finally{if(drawCanvas){drawCanvas.width=1;drawCanvas.height=1;drawCanvas=null;}setBusy(false);}
+        }
+        function rotateUnlocked(angle) {const canvas=makeCanvas(photo.height,photo.width),ctx=canvas.getContext('2d');if(angle%180===0){canvas.width=photo.width;canvas.height=photo.height;}ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(angle*Math.PI/180);ctx.drawImage(photo,-photo.width/2,-photo.height/2);photo=canvas;selection=null;render();}
+        async function source(source,crop=false) {
+            if(busy)return;
+            mount();clearReview();photo=copySource(source,crop);selection=null;target='pair';$('dest-target').value='pair';$('dest-enhance').checked=false;stage.hidden=false;render();
+            await recognize(!crop);
+        }
+        win.processarFonteCartaoOCR=source;
+        win.processarArquivoCartaoOCR=async function(event){
+            const file=event.target.files?.[0];if(!file||busy)return;
+            if(file.size>25*1024*1024){status('Escolha uma foto de até 25 MB.',0);event.target.value='';return;}
+            const loadToken=++generation;
+            let image;
+            try{
+                if('createImageBitmap' in win)image=await win.createImageBitmap(file,{imageOrientation:'from-image'});
+                else image=await new Promise((resolve,reject)=>{const img=new win.Image(),url=win.URL.createObjectURL(file);img.onload=()=>{win.URL.revokeObjectURL(url);resolve(img);};img.onerror=()=>{win.URL.revokeObjectURL(url);reject(Error('Não foi possível abrir a foto.'));};img.src=url;});
+                if(loadToken!==generation)return;
+                await source(image,false);
+            }catch(error){status(error.message||'Não foi possível abrir a foto.',0);}
+            finally{image?.close?.();event.target.value='';}
+        };
+        win.capturarCartaoParaOCR=async function(){const video=$('cartoes-scanner-video');if(!video||video.readyState<2){status('Inicie a câmera ou escolha uma foto.',0);return;}await source(video,true);};
+        win.extrairNomeEnderecoCartaoOCR=text=>extract(text);
+        const oldClear=win.limparResultadoCartaoOCR;
+        win.limparResultadoCartaoOCR=function(){reset();if(typeof oldClear==='function')oldClear();};
+        // O modal é recriado pelo CRM: a montagem é repetida ao entrar no modo digitalizado.
+        const oldSelect=win.selecionarModoCadastroCartoes;
+        win.selecionarModoCadastroCartoes=function(mode,...args){const result=oldSelect?.(mode,...args);mount();if(mode!=='digitalizado'){++generation;reset();}return result;};
+        const oldClose=win.fecharModal;
+        win.fecharModal=function(id,...args){if(id==='modal-multiplas-entregas')reset();return oldClose?.(id,...args);};
+        if(doc.readyState==='loading')doc.addEventListener('DOMContentLoaded',mount,{once:true});else mount();
+    }
+    return {clean,fold,normalizeName,isName,normalizeAddress,isAddress,getLines,extract,enhancePixels,install};
+});
+
+/* FIM LEITOR DE DESTINATARIOS INTEGRADO */
