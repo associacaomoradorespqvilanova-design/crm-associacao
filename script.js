@@ -1,8 +1,8 @@
 // ============================================================
 // CONFIGURA\u00C7\u00C3O DA API
 // ============================================================
-const URL_API_GS = "https://script.google.com/macros/s/AKfycbypbhthLSj4h1an95Zl0sLmYElWW47kTeI39lgSv2YcUgHQM6dNAdsdK_TbNngZlGnfNA/exec";
-const CRM_BACKEND_VERSAO = '20261228-documentos-cartorio-8';
+const URL_API_GS = "https://script.google.com/macros/s/AKfycbwPO7lK7J9qIzuADjgHtY5WJJJ07GXQ5mTs5DgqqO6czI-eafAdET2EGp13rrdlnFuSQw/exec";
+const CRM_BACKEND_VERSAO = '20261229-envio-cartorio-9';
 
 // ============================================================
 // GET VIA JSONP
@@ -6568,7 +6568,7 @@ async function compraVendaBridgeCall(metodo, args = []) {
 
         case 'pedirTelefoneCartorio': {
             const backend = await fetchFromGS('statusBackendCRM');
-            if (backend?.documentosCartorioVersao !== 1) throw new Error('Atualize a implantação do Code.gs para habilitar o controle de documentos para cartório.');
+            if (backend?.documentosCartorioVersao !== 1 || backend?.envioCartorioVersao !== 1) throw new Error('Atualize a implantação do Code.gs para habilitar o controle de documentos com a data de envio ao cartório.');
             return solicitarTelefoneDocumentoCartorioCRM(args?.[0] || {});
         }
         case 'registrarDocumentoCartorio': {
@@ -8516,6 +8516,9 @@ function continuarCompraVendaAposConsultaCRM() {
                 if (['registrarDocumentoCartorio', 'atualizarDocumentoCartorio'].includes(action) && backend?.documentosCartorioVersao !== 1) {
                     throw new Error('Atualize a implantação do Code.gs para habilitar o controle de documentos para cartório.');
                 }
+                if (action === 'atualizarDocumentoCartorio' && data.acao === 'enviado' && backend?.envioCartorioVersao !== 1) {
+                    throw new Error('Atualize a implantação do Code.gs para registrar a data de envio ao cartório.');
+                }
                 if (action === 'salvarXeroxCarteirinhas' && backend?.xeroxCarteirinhasVersao !== 1) {
                     throw new Error('Atualize a implantação do Code.gs para habilitar o controle de xerox. A quantidade digitada foi mantida.');
                 }
@@ -9806,7 +9809,8 @@ function telefoneValidoDocumentoCartorioCRM(valor) {
 }
 function validarItemDocumentoCartorioCRM(item) {
     return item && /^[a-zA-Z0-9-]{20,80}$/.test(item.id) && ['CARTORIO', 'ENTREGAR', 'ENTREGUE'].includes(item.etapa) &&
-        Object.hasOwn(MODELOS_DOCUMENTOS_CARTORIO_CRM, item.modelo) && Number.isInteger(item.revisao) && item.revisao >= 1 && !!telefoneValidoDocumentoCartorioCRM(item.telefone);
+        Object.hasOwn(MODELOS_DOCUMENTOS_CARTORIO_CRM, item.modelo) && Number.isInteger(item.revisao) && item.revisao >= 1 && !!telefoneValidoDocumentoCartorioCRM(item.telefone) &&
+        (!item.enviadoEm || !isNaN(new Date(item.enviadoEm).getTime()));
 }
 function inicializarDocumentosCartorioCRM() {
     if (document.getElementById('documentos-cartorio-estilos')) return;
@@ -9865,7 +9869,7 @@ async function carregarDocumentosCartorioCRM(forcar = false) {
         const res = await fetchFromGS('listarDocumentosCartorio', { _:String(Date.now()) }, s.abort.signal, 45000);
         if (versao !== s.versao) return false;
         if (res?.error || res?.success === false) throw new Error(res.message || res.error);
-        if (res?.documentosCartorioVersao !== 1 || !Array.isArray(res.itens)) throw new Error('Atualize a implantação do Code.gs para habilitar o controle de documentos.');
+        if (res?.documentosCartorioVersao !== 1 || res?.envioCartorioVersao !== 1 || !Array.isArray(res.itens)) throw new Error('Atualize a implantação do Code.gs para habilitar o controle de documentos com a data de envio ao cartório.');
         if (!res.itens.every(validarItemDocumentoCartorioCRM)) throw new Error('Há um registro de documento inválido na planilha. Confira o controle antes de continuar.');
         s.consultado = true;
         s.itens = res.itens.filter(item => item.etapa !== 'ENTREGUE');
@@ -9882,21 +9886,48 @@ function avisoDocumentoCartorioAtualCRM(item) {
     const aviso = documentosCartorioCRMState.avisos.get(item.id);
     return aviso && aviso.revisao === item.revisao && aviso.telefone === item.telefone ? aviso : null;
 }
+function diaCalendarioCartorioCRM(valor) {
+    const data = new Date(valor);
+    if (isNaN(data.getTime())) return null;
+    const partes = new Intl.DateTimeFormat('en', { timeZone:'America/Sao_Paulo', year:'numeric', month:'2-digit', day:'2-digit' }).formatToParts(data);
+    const numero = tipo => Number(partes.find(p => p.type === tipo).value);
+    return Date.UTC(numero('year'), numero('month') - 1, numero('day')) / 86400000;
+}
+function diasAguardandoCartorioCRM(item, hoje = new Date()) {
+    if (!item.enviadoEm) return null;
+    const inicio = diaCalendarioCartorioCRM(item.enviadoEm), fim = diaCalendarioCartorioCRM(hoje);
+    return inicio === null || fim === null ? null : Math.max(0, fim - inicio);
+}
+function ordenarDocumentosCartorioCRM(itens) {
+    const timestamp = valor => { const ms = Date.parse(valor); return Number.isFinite(ms) ? ms : Infinity; };
+    return [...itens].sort((a, b) => {
+        const enviadoA = !!a.enviadoEm, enviadoB = !!b.enviadoEm;
+        if (enviadoA !== enviadoB) return enviadoA ? -1 : 1;
+        const dataA = timestamp(enviadoA ? a.enviadoEm : a.criadoEm), dataB = timestamp(enviadoB ? b.enviadoEm : b.criadoEm);
+        return dataA === dataB ? a.numero.localeCompare(b.numero) : dataA < dataB ? -1 : 1;
+    });
+}
 function renderizarDocumentosCartorioCRM() {
     const s = documentosCartorioCRMState;
     const busca = normalizarTextoCarteirinhasCRM(s.busca);
     for (const etapa of ['CARTORIO', 'ENTREGAR']) {
         const lista = document.getElementById(etapa === 'CARTORIO' ? 'documentos-para-cartorio' : 'documentos-para-entregar');
         if (!lista) continue;
-        const todos = s.itens.filter(item => item.etapa === etapa);
+        let todos = s.itens.filter(item => item.etapa === etapa);
+        if (etapa === 'CARTORIO') todos = ordenarDocumentosCartorioCRM(todos);
         const contador = document.getElementById(etapa === 'CARTORIO' ? 'documentos-cartorio-total' : 'documentos-entregar-total');
         if (contador) contador.textContent = s.consultado ? todos.length : '—';
         const itens = todos.filter(item => !busca || normalizarTextoCarteirinhasCRM([item.nome,item.numero,item.telefone,item.endereco].join(' ')).includes(busca));
         lista.innerHTML = !s.consultado ? '<div class="dc-vazio">Aguardando consulta à planilha.</div>' : itens.length ? itens.map(item => {
             const id = encodeURIComponent(item.id), disabled = s.ocupados.has(item.id) ? 'disabled' : '';
             const aviso = avisoDocumentoCartorioAtualCRM(item);
+            const dias = diasAguardandoCartorioCRM(item);
+            const envio = item.enviadoEm
+                ? `Enviado ao cartório: ${escapeHtml(formatarDataHoraWhatsapp(item.enviadoEm))}<br><b>${dias === 0 ? 'Enviado hoje' : `Aguardando há ${dias} dia${dias === 1 ? '' : 's'}`}</b>`
+                : 'Envio não registrado';
             const acoes = etapa === 'CARTORIO'
-                ? `<button type="button" class="dc-principal" ${disabled} onclick="alterarEtapaDocumentoCartorioCRM('${id}','retornou')">✓ OK — voltou do cartório</button>`
+                ? `${!item.enviadoEm ? `<button type="button" class="dc-principal" ${disabled} onclick="alterarEtapaDocumentoCartorioCRM('${id}','enviado')">Enviado ao cartório</button>` : ''}
+                    <button type="button" ${disabled} onclick="alterarEtapaDocumentoCartorioCRM('${id}','retornou')">✓ OK — voltou do cartório</button>`
                 : `<button type="button" class="dc-whatsapp" ${disabled} onclick="abrirAvisoDocumentoCartorioCRM('${id}')">WhatsApp — avisar</button>
                     ${aviso ? `<button type="button" class="dc-confirmar" ${disabled} onclick="confirmarAvisoDocumentoCartorioCRM('${id}')">Confirmar aviso enviado</button>
                     <button type="button" ${disabled} onclick="copiarMensagemDocumentoCartorioCRM('${id}')">Copiar mensagem</button>` : ''}
@@ -9906,6 +9937,7 @@ function renderizarDocumentosCartorioCRM() {
                 ${item.endereco ? `<p>${escapeHtml(item.endereco)}</p>` : ''}
                 <p>Telefone: <b>${escapeHtml(formatarTelefoneWhatsappTela(item.telefone))}</b></p>
                 <p>${etapa === 'CARTORIO' ? 'Registrado' : 'Voltou do cartório'}: ${escapeHtml(formatarDataHoraWhatsapp(etapa === 'CARTORIO' ? item.criadoEm : item.retornouEm))}</p>
+                ${etapa === 'CARTORIO' ? `<p class="dc-envio">${envio}</p>` : ''}
                 ${etapa === 'ENTREGAR' ? `<p>${item.avisadoEm && item.telefoneAvisado === item.telefone ? '✓ Avisado em ' + escapeHtml(formatarDataHoraWhatsapp(item.avisadoEm)) : 'Ainda não avisado'}</p>` : ''}
                 <div class="dc-acoes">${acoes}<button type="button" ${disabled} onclick="editarTelefoneDocumentoCartorioCRM('${id}')">Editar telefone</button></div>
             </article>`;
@@ -9945,7 +9977,7 @@ async function salvarAlteracaoDocumentoCartorioCRM(dados) {
 }
 async function alterarEtapaDocumentoCartorioCRM(id, acao) {
     const item = itemDocumentoCartorioCRM(id);
-    if (!item || !['retornou','entregue'].includes(acao)) return false;
+    if (!item || !['enviado','retornou','entregue'].includes(acao)) return false;
     return salvarAlteracaoDocumentoCartorioCRM({ id:item.id, revisao:item.revisao, acao });
 }
 function solicitarTelefoneDocumentoCartorioCRM(dados = {}) {
