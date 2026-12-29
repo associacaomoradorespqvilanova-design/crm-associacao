@@ -1,8 +1,8 @@
 // ============================================================
 // CONFIGURA\u00C7\u00C3O DA API
 // ============================================================
-const URL_API_GS = "https://script.google.com/macros/s/AKfycbwPO7lK7J9qIzuADjgHtY5WJJJ07GXQ5mTs5DgqqO6czI-eafAdET2EGp13rrdlnFuSQw/exec";
-const CRM_BACKEND_VERSAO = '20261229-envio-cartorio-9';
+const URL_API_GS = "https://script.google.com/macros/s/AKfycbx7K9QYaEMEEcsYc06hvj8y4sAfJdpaeyettaIgf8ZZtBhIdBBW1MhDEglhYeIufMWG7w/exec";
+const CRM_BACKEND_VERSAO = '20261229-controle-documentos-completo-10';
 
 // ============================================================
 // GET VIA JSONP
@@ -6568,7 +6568,7 @@ async function compraVendaBridgeCall(metodo, args = []) {
 
         case 'pedirTelefoneCartorio': {
             const backend = await fetchFromGS('statusBackendCRM');
-            if (backend?.documentosCartorioVersao !== 1 || backend?.envioCartorioVersao !== 1) throw new Error('Atualize a implantação do Code.gs para habilitar o controle de documentos com a data de envio ao cartório.');
+            if (backend?.documentosCartorioVersao !== 1 || backend?.envioCartorioVersao !== 1 || backend?.controleDocumentosCompletoVersao !== 1) throw new Error('Atualize a implantação do Code.gs para habilitar o controle completo de documentos.');
             return solicitarTelefoneDocumentoCartorioCRM(args?.[0] || {});
         }
         case 'registrarDocumentoCartorio': {
@@ -8281,7 +8281,7 @@ function continuarCompraVendaAposConsultaCRM() {
     const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
     const uncached = new Set(['statusBackendCRM', 'statusFilaCRM', 'baseBuscaCRM', 'getNumero',
         'obterProximoNumeroContratoCompraVenda', 'obterProximoNumeroNotaCompraVenda',
-        'confirmarGravacaoDocumentoCRM', 'confirmarLoteCartoesEntrega', 'atualizarTelefonesWhatsapp', 'consultarXeroxCarteirinhas', 'listarDocumentosCartorio']);
+        'confirmarGravacaoDocumentoCRM', 'confirmarLoteCartoesEntrega', 'atualizarTelefonesWhatsapp', 'consultarXeroxCarteirinhas', 'listarDocumentosCartorio', 'listarHistoricoDocumentosCartorio']);
     const critical = new Set(['salvarDeclaracao', 'salvarCompraVenda', 'criarMoradorCarteirinhas', 'salvarXeroxCarteirinhas', 'registrarDocumentoCartorio', 'atualizarDocumentoCartorio',
         'incrementarNumeroContratoCompraVenda', 'incrementarNumeroNotaCompraVenda', 'reservarNumeroNotaCompraVenda']);
     const review = op => ['blocked', 'review'].includes(op.state);
@@ -8513,8 +8513,8 @@ function continuarCompraVendaAposConsultaCRM() {
                 if (action === 'criarMoradorCarteirinhas' && backend?.cadastroCarteirinhasVersao !== 1) {
                     throw new Error('Atualize a implantação do Code.gs para habilitar o cadastro de contribuintes. O formulário foi preservado.');
                 }
-                if (['registrarDocumentoCartorio', 'atualizarDocumentoCartorio'].includes(action) && backend?.documentosCartorioVersao !== 1) {
-                    throw new Error('Atualize a implantação do Code.gs para habilitar o controle de documentos para cartório.');
+                if (['registrarDocumentoCartorio', 'atualizarDocumentoCartorio'].includes(action) && (backend?.documentosCartorioVersao !== 1 || backend?.controleDocumentosCompletoVersao !== 1)) {
+                    throw new Error('Atualize a implantação do Code.gs para habilitar o controle completo de documentos.');
                 }
                 if (action === 'atualizarDocumentoCartorio' && data.acao === 'enviado' && backend?.envioCartorioVersao !== 1) {
                     throw new Error('Atualize a implantação do Code.gs para registrar a data de envio ao cartório.');
@@ -9801,6 +9801,7 @@ crmStore.ready.catch(error => console.error(error));
 // DOCUMENTOS PARA CARTÓRIO / PARA ENTREGAR — TELA INICIAL
 // ============================================================
 const documentosCartorioCRMState = { itens: [], busca: '', carregando: false, consultado: false, versao: 0, abort: null, ocupados: new Set(), avisos: new Map(), telefonePedido: null };
+const historicoDocumentosCartorioCRMState = { aberto:false, itens:[], busca:'', total:0, proximo:null, versao:0, abort:null, carregando:false };
 const MODELOS_DOCUMENTOS_CARTORIO_CRM = { compra: 'Compra e venda', transferencia: 'Transferência', atualizacao: 'Atualização' };
 
 function telefoneValidoDocumentoCartorioCRM(valor) {
@@ -9836,6 +9837,11 @@ function inicializarDocumentosCartorioCRM() {
         #documentos-cartorio-home details { margin:10px 0; color:#285c32; font-size:13px; }
         #documentos-cartorio-home details img { width:min(200px,100%); display:block; margin:10px 0; border-radius:12px; }
         #documentos-cartorio-home .dc-contador { background:#edf6ef; color:#285c32; padding:4px 8px; border-radius:20px; font-size:12px; }
+        #documentos-cartorio-historico { margin:16px 0; }
+        #documentos-cartorio-historico[hidden] { display:none; }
+        #documentos-cartorio-historico-lista { max-height:640px; overflow:auto; }
+        #documentos-cartorio-home .dc-eventos { display:flex; flex-wrap:wrap; gap:8px 18px; }
+        #documentos-cartorio-home .dc-eventos p { flex:1; min-width:150px; }
         #documentos-cartorio-mensagem { width:100%; min-height:120px; }
         #documento-cartorio-telefone-modal { position:fixed; inset:0; background:#0008; z-index:100050; display:flex; align-items:center; justify-content:center; padding:18px; }
         #documento-cartorio-telefone-modal form { width:min(430px,100%); padding:24px; border-radius:16px; background:#fff; box-shadow:0 15px 60px #0003; }
@@ -9845,11 +9851,21 @@ function inicializarDocumentosCartorioCRM() {
         #documento-cartorio-telefone-modal .dc-dialog-acoes { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:10px; margin-top:16px; }
         #documento-cartorio-telefone-modal button { border:0; border-radius:9px; padding:12px 15px; cursor:pointer; }
         #documento-cartorio-telefone-modal button[type=submit] { background:#285c32; color:#fff; }
+        #documento-cartorio-retirada-modal { position:fixed; inset:0; z-index:100050; background:#0008; display:flex; align-items:center; justify-content:center; padding:18px; }
+        #documento-cartorio-retirada-modal form { width:min(440px,100%); padding:24px; border-radius:16px; background:#fff; box-shadow:0 15px 60px #0003; }
+        #documento-cartorio-retirada-modal h3 { color:#285c32; margin-top:0; }
+        #documento-cartorio-retirada-modal p { font-size:13px; color:#647269; line-height:1.5; }
+        #documento-cartorio-retirada-modal input { width:100%; box-sizing:border-box; padding:12px; border:1px solid #b7c9bd; border-radius:9px; margin:8px 0; font-size:16px; }
+        #documento-cartorio-retirada-modal .dc-dialog-acoes { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:10px; margin-top:16px; }
+        #documento-cartorio-retirada-modal button { padding:12px 15px; border:0; border-radius:9px; cursor:pointer; }
+        #documento-cartorio-retirada-modal button[type=submit] { background:#285c32; color:#fff; }
+        #documento-cartorio-retirada-modal button:disabled { opacity:.5; cursor:wait; }
         @media(max-width:800px) { #documentos-cartorio-home .dc-grid { grid-template-columns:1fr; } }
     `;
     document.head.appendChild(style);
     const input = document.getElementById('documentos-cartorio-busca');
     input?.addEventListener('input', () => { documentosCartorioCRMState.busca = input.value; renderizarDocumentosCartorioCRM(); });
+    document.getElementById('documentos-cartorio-historico-busca')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); carregarHistoricoDocumentosCartorioCRM(); } });
     window.addEventListener('focus', () => { if (localStorage.getItem(CRM_CHAVE_USUARIO) === 'admin') carregarDocumentosCartorioCRM(); });
     setInterval(() => { if (localStorage.getItem(CRM_CHAVE_USUARIO) === 'admin' && !document.hidden && navigator.onLine) carregarDocumentosCartorioCRM(); }, 60000);
     renderizarDocumentosCartorioCRM();
@@ -9869,7 +9885,7 @@ async function carregarDocumentosCartorioCRM(forcar = false) {
         const res = await fetchFromGS('listarDocumentosCartorio', { _:String(Date.now()) }, s.abort.signal, 45000);
         if (versao !== s.versao) return false;
         if (res?.error || res?.success === false) throw new Error(res.message || res.error);
-        if (res?.documentosCartorioVersao !== 1 || res?.envioCartorioVersao !== 1 || !Array.isArray(res.itens)) throw new Error('Atualize a implantação do Code.gs para habilitar o controle de documentos com a data de envio ao cartório.');
+        if (res?.documentosCartorioVersao !== 1 || res?.envioCartorioVersao !== 1 || res?.controleDocumentosCompletoVersao !== 1 || !Array.isArray(res.itens)) throw new Error('Atualize a implantação do Code.gs para habilitar o controle completo de documentos.');
         if (!res.itens.every(validarItemDocumentoCartorioCRM)) throw new Error('Há um registro de documento inválido na planilha. Confira o controle antes de continuar.');
         s.consultado = true;
         s.itens = res.itens.filter(item => item.etapa !== 'ENTREGUE');
@@ -9967,8 +9983,10 @@ async function salvarAlteracaoDocumentoCartorioCRM(dados) {
     try {
         const res = await postParaGoogleSheets('atualizarDocumentoCartorio', dados);
         if (res?.documentosCartorioVersao !== 1 || !validarItemDocumentoCartorioCRM(res.item) || res.item.id !== dados.id) throw new Error('A alteração não foi confirmada na planilha.');
+        if (dados.acao === 'entregue' && !res.item.retiradoPor) throw new Error('O nome de quem retirou não foi confirmado na planilha.');
         incorporarDocumentoCartorioCRM(res.item);
         statusDocumentosCartorioCRM('✓ Alteração salva na planilha.');
+        if (dados.acao === 'entregue' && historicoDocumentosCartorioCRMState.aberto) carregarHistoricoDocumentosCartorioCRM();
         return true;
     } catch (erro) {
         statusDocumentosCartorioCRM('Não foi possível confirmar: ' + erro.message + ' Clique em Atualizar documentos para conferir a situação.');
@@ -9978,6 +9996,7 @@ async function salvarAlteracaoDocumentoCartorioCRM(dados) {
 async function alterarEtapaDocumentoCartorioCRM(id, acao) {
     const item = itemDocumentoCartorioCRM(id);
     if (!item || !['enviado','retornou','entregue'].includes(acao)) return false;
+    if (acao === 'entregue') return registrarRetiradaDocumentoCartorioCRM(item);
     return salvarAlteracaoDocumentoCartorioCRM({ id:item.id, revisao:item.revisao, acao });
 }
 function solicitarTelefoneDocumentoCartorioCRM(dados = {}) {
@@ -10078,3 +10097,94 @@ const ARTE_DOCUMENTO_CARTORIO_CRM = "data:image/png;base64,iVBORw0KGgoAAAANSUhEU
 inicializarDocumentosCartorioCRM();
 document.getElementById('documentos-cartorio-arte').src = ARTE_DOCUMENTO_CARTORIO_CRM;
 document.getElementById('documentos-cartorio-baixar-arte').href = ARTE_DOCUMENTO_CARTORIO_CRM;
+
+function registrarRetiradaDocumentoCartorioCRM(item) {
+    const s = documentosCartorioCRMState;
+    if (s.retiradaPedido || s.ocupados.has(item.id) || item.etapa !== 'ENTREGAR') return Promise.resolve(false);
+    return new Promise(resolve => {
+        const modal = document.createElement('div'); modal.id = 'documento-cartorio-retirada-modal';
+        modal.innerHTML = `<form role="dialog" aria-modal="true" aria-labelledby="documento-cartorio-retirada-titulo">
+            <h3 id="documento-cartorio-retirada-titulo">Registrar entrega</h3>
+            <p id="documento-cartorio-retirada-documento"></p>
+            <label for="documento-cartorio-retirado-por">Nome de quem está retirando</label>
+            <input id="documento-cartorio-retirado-por" name="retiradoPor" required minlength="2" maxlength="200" autocomplete="name" placeholder="Nome completo de quem retirou">
+            <p>A data e a hora serão salvas automaticamente no histórico do Google Sheets.</p>
+            <p id="documento-cartorio-retirada-status" role="status"></p>
+            <div class="dc-dialog-acoes"><button type="button" id="documento-cartorio-retirada-cancelar">Cancelar</button><button type="submit">Confirmar entrega</button></div>
+        </form>`;
+        let salvando = false;
+        const concluir = sucesso => { modal.remove(); document.removeEventListener('keydown', escapar, true); s.retiradaPedido = null; resolve(sucesso); };
+        const escapar = e => { if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); if (!salvando) concluir(false); } };
+        s.retiradaPedido = { modal };
+        document.addEventListener('keydown', escapar, true); document.body.appendChild(modal);
+        modal.querySelector('#documento-cartorio-retirada-documento').textContent = `${item.nome} · ${MODELOS_DOCUMENTOS_CARTORIO_CRM[item.modelo]} nº ${item.numero}`;
+        const input = modal.querySelector('input'), status = modal.querySelector('[role=status]'); input.focus();
+        modal.querySelector('#documento-cartorio-retirada-cancelar').onclick = () => { if (!salvando) concluir(false); };
+        modal.querySelector('form').onsubmit = async e => {
+            e.preventDefault(); if (salvando) return;
+            const retiradoPor = input.value.trim().replace(/\s+/g, ' ');
+            if (retiradoPor.length < 2 || retiradoPor.length > 200) { status.textContent = 'Informe o nome de quem está retirando.'; input.focus(); return; }
+            salvando = true;
+            const controles = [...modal.querySelectorAll('input,button')]; controles.forEach(el => { el.disabled = true; });
+            status.textContent = 'Confirmando a entrega e o nome na planilha…';
+            const sucesso = await salvarAlteracaoDocumentoCartorioCRM({ id:item.id, revisao:item.revisao, acao:'entregue', retiradoPor });
+            if (sucesso) { concluir(true); return; }
+            salvando = false; controles.forEach(el => { el.disabled = false; });
+            status.textContent = document.getElementById('documentos-cartorio-status').textContent + ' O nome digitado foi mantido.';
+        };
+    });
+}
+function alternarHistoricoDocumentosCartorioCRM() {
+    const s = historicoDocumentosCartorioCRMState;
+    s.aberto = !s.aberto;
+    document.getElementById('documentos-cartorio-historico').hidden = !s.aberto;
+    document.getElementById('documentos-cartorio-historico-botao').setAttribute('aria-expanded', String(s.aberto));
+    if (!s.aberto) { ++s.versao; s.abort?.abort(); s.carregando = false; return Promise.resolve(false); }
+    return carregarHistoricoDocumentosCartorioCRM();
+}
+async function carregarHistoricoDocumentosCartorioCRM(mais = false) {
+    const s = historicoDocumentosCartorioCRMState;
+    if (!s.aberto || (mais && (s.carregando || s.proximo === null))) return false;
+    const busca = document.getElementById('documentos-cartorio-historico-busca').value.trim();
+    if (mais && busca !== s.busca) return carregarHistoricoDocumentosCartorioCRM(false);
+    s.abort?.abort(); s.abort = new AbortController();
+    const versao = ++s.versao, inicio = mais ? s.proximo : 0;
+    s.carregando = true;
+    const status = document.getElementById('documentos-cartorio-historico-status'), botao = document.getElementById('documentos-cartorio-historico-mais');
+    status.textContent = 'Consultando histórico na planilha…'; botao.disabled = true;
+    try {
+        const res = await fetchFromGS('listarHistoricoDocumentosCartorio', { q:busca, inicio:String(inicio), limite:'30', _:String(Date.now()) }, s.abort.signal, 45000);
+        if (versao !== s.versao || !s.aberto) return false;
+        if (res?.error || res?.success === false) throw new Error(res.message || res.error);
+        if (res?.controleDocumentosCompletoVersao !== 1) throw new Error('Atualize a implantação do Code.gs para consultar o histórico completo.');
+        if (!Array.isArray(res.itens) || !res.itens.every(item => validarItemDocumentoCartorioCRM(item) && item.etapa === 'ENTREGUE') ||
+            !Number.isInteger(res.total) || res.total < 0 || res.inicio !== inicio ||
+            (res.proximo !== null && (!Number.isInteger(res.proximo) || res.proximo <= inicio))) throw new Error('A consulta do histórico não foi confirmada corretamente. Tente novamente.');
+        s.itens = mais ? [...new Map([...s.itens,...res.itens].map(item => [item.id,item])).values()] : res.itens;
+        s.busca = busca; s.total = res.total; s.proximo = res.proximo;
+        renderizarHistoricoDocumentosCartorioCRM();
+        status.textContent = `${s.itens.length} de ${s.total} documento${s.total === 1 ? '' : 's'} entregue${s.total === 1 ? '' : 's'}.`;
+        return true;
+    } catch (erro) {
+        if (versao === s.versao) status.textContent = 'Não foi possível consultar o histórico: ' + erro.message;
+        return false;
+    } finally { if (versao === s.versao) { s.carregando = false; botao.disabled = false; } }
+}
+function renderizarHistoricoDocumentosCartorioCRM() {
+    const s = historicoDocumentosCartorioCRMState;
+    const lista = document.getElementById('documentos-cartorio-historico-lista');
+    const data = valor => escapeHtml(formatarDataHoraWhatsapp(valor) || 'Não registrado');
+    lista.innerHTML = s.itens.length ? s.itens.map(item => `<article class="dc-item" data-historico-id="${escapeAtributoCarteirinhasCRM(item.id)}">
+        <h4>${escapeHtml(item.nome)}</h4>
+        <p><b>${escapeHtml(MODELOS_DOCUMENTOS_CARTORIO_CRM[item.modelo])} · Nº ${escapeHtml(item.numero)}</b></p>
+        <p>Telefone: ${escapeHtml(formatarTelefoneWhatsappTela(item.telefone))}</p>
+        <p><b>Retirado por: ${escapeHtml(item.retiradoPor || 'Não informado no registro anterior')}</b></p>
+        <div class="dc-eventos">
+            <p>Registrado<br>${data(item.criadoEm)}</p>
+            <p>Enviado ao cartório<br>${data(item.enviadoEm)}</p>
+            <p>Voltou do cartório<br>${data(item.retornouEm)}</p>
+            <p>Aviso confirmado<br>${data(item.avisadoEm)}</p>
+            <p>Entregue<br>${data(item.entregueEm)}</p>
+        </div></article>`).join('') : '<div class="dc-vazio">Nenhum documento entregue encontrado para esta busca.</div>';
+    document.getElementById('documentos-cartorio-historico-mais').hidden = s.proximo === null;
+}
